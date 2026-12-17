@@ -198,7 +198,7 @@ render:
   gap_hold_seconds: 2.0
   gap_skip_seconds: 3.0
   overlay_font: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
-  timezone: America/Chicago        # for burned-in clock text and UI (OPEN-6)
+  timezone: America/New_York        # for burned-in clock text and UI (OPEN-6)
 
 webhook:
   listen: 0.0.0.0:8080
@@ -596,6 +596,6 @@ Defaults are what the build uses until answered.
 | OPEN-3 | How is the NAS reached from the PowerEdge (NFS or SMB), and at what host path? | Mounted on the host, path set in `.env` |
 | OPEN-4 | Should a person with no vehicle (someone walking up to the porch) start a visit, or only extend one? | Only extend one |
 | OPEN-5 | The site's hostname and the Cloudflare Access team domain. | Placeholders in the example config |
-| OPEN-6 | Time zone for display and burned-in clocks. | America/Chicago |
+| OPEN-6 | Time zone for display and burned-in clocks. | America/New_York |
 | OPEN-7 | Are pre-roll and post-roll of 5 seconds each and a 15-second settle delay right? | As stated |
 | OPEN-8 | Should the grid include in-scope cameras that saw nothing during the visit (as black tiles), or only cameras that saw something? | Only cameras that saw something |
