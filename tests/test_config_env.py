@@ -26,7 +26,7 @@ EXAMPLE = Path(__file__).resolve().parents[1] / "config" / "protect-visits.examp
 
 
 def test_required_only_equals_example_file() -> None:
-    env_cfg = make_config()
+    env_cfg = config_from_env(REQUIRED_ENV)
     file_cfg = load_config(EXAMPLE, env=REQUIRED_ENV)
     assert env_cfg == file_cfg
     assert env_cfg.push.vapid_public_key is None and env_cfg.push.vapid_private_key is None
@@ -51,27 +51,29 @@ def test_config_from_env_defaults_to_process_environment(
 
 
 def test_every_default_in_the_table() -> None:
-    cfg = make_config()
+    cfg = config_from_env(REQUIRED_ENV)
     # protect
     assert cfg.protect.host == "192.168.1.4"  # PV_PROTECT_HOST
     assert cfg.protect.port == 443  # PV_PROTECT_PORT
     assert cfg.protect.verify_ssl is False  # PV_PROTECT_VERIFY_SSL
     # PV_CAMERAS
     assert [(c.key, c.name, c.protect_name, c.order) for c in cfg.cameras] == [
-        ("gate", "Gate", "Gate", 1),
-        ("driveway", "Driveway", "Driveway", 2),
-        ("circle", "Circle", "Circle", 3),
-        ("porch", "Porch", "Porch", 4),
-        ("garage", "Garage", "Garage", 5),
+        ("gate", "Front Gate", "Front Gate", 1),
+        ("entrance", "Entrance Driveway", "Entrance Driveway", 2),
+        ("driveway", "Driveway", "Driveway", 3),
+        ("circle", "Circle Drive", "Circle Drive", 4),
+        ("porch", "Front Door", "Front Door", 5),
+        ("garage", "Garage Back", "Garage Back", 6),
     ]
     assert [c.plate_direction for c in cfg.cameras] == [
         PlateDirection.OUTGOING,
+        PlateDirection.UNKNOWN,
         PlateDirection.INCOMING,
         PlateDirection.UNKNOWN,
         PlateDirection.UNKNOWN,
         PlateDirection.OUTGOING,
     ]
-    assert [c.person_starts_visit for c in cfg.cameras] == [True, False, False, False, False]
+    assert [c.person_starts_visit for c in cfg.cameras] == [True, False, False, False, False, False]
     # visits
     assert cfg.visits.start_types == ["vehicle"]  # PV_VISIT_START_TYPES
     assert cfg.visits.extend_types == ["vehicle", "person"]  # PV_VISIT_EXTEND_TYPES
@@ -179,7 +181,7 @@ def test_each_variable_is_read(var: str, value: str, getter: Getter, expected: A
 
 @pytest.mark.parametrize("var", [o[0] for o in OVERRIDES])
 def test_empty_optional_variable_uses_default(var: str) -> None:
-    assert make_config(**{var: ""}) == make_config()
+    assert config_from_env({**REQUIRED_ENV, var: ""}) == config_from_env(REQUIRED_ENV)
 
 
 def test_vapid_keys_both_set() -> None:
@@ -234,8 +236,8 @@ def test_access_values_still_used_when_not_enforcing() -> None:
 
 def test_default_cameras_string() -> None:
     cams = parse_cameras_env(DEFAULT_CAMERAS)
-    assert cams == make_config().cameras
-    assert [c.order for c in cams] == [1, 2, 3, 4, 5]
+    assert cams == config_from_env(REQUIRED_ENV).cameras
+    assert [c.order for c in cams] == [1, 2, 3, 4, 5, 6]
 
 
 def test_cameras_whitespace_is_trimmed() -> None:

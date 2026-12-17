@@ -87,8 +87,9 @@ _ENV_CAMERA_KEY_RE = re.compile(r"^[a-z0-9-]+$")  # PV_CAMERAS keys (spec 4.1.1)
 LOG_LEVELS = ("debug", "info", "warning", "error", "critical")
 
 DEFAULT_CAMERAS = (
-    "gate:Gate:outgoing:person,driveway:Driveway:incoming,circle:Circle,"
-    "porch:Porch,garage:Garage:outgoing"
+    "gate:Front Gate:outgoing:person,entrance:Entrance Driveway,"
+    "driveway:Driveway:incoming,circle:Circle Drive,porch:Front Door,"
+    "garage:Garage Back:outgoing"
 )
 
 NonEmptyStr = Annotated[str, Field(min_length=1)]

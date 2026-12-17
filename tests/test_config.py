@@ -72,14 +72,21 @@ def test_example_loads_from_file() -> None:
     assert cfg.protect.username == "test-user"
     assert cfg.protect.password == "test-password"
     assert cfg.protect.verify_ssl is False
-    assert [c.key for c in cfg.cameras] == ["gate", "driveway", "circle", "porch", "garage"]
+    assert [c.key for c in cfg.cameras] == [
+        "gate",
+        "entrance",
+        "driveway",
+        "circle",
+        "porch",
+        "garage",
+    ]
     gate = cfg.camera("gate")
-    assert gate.name == "Gate" and gate.protect_name == "Gate" and gate.order == 1
+    assert gate.name == "Front Gate" and gate.protect_name == "Front Gate" and gate.order == 1
     assert gate.person_starts_visit is True
     assert gate.plate_direction is PlateDirection.OUTGOING
     assert cfg.camera("driveway").plate_direction is PlateDirection.INCOMING
     assert cfg.camera("circle").plate_direction is PlateDirection.UNKNOWN
-    assert cfg.camera_by_protect_name("PORCH") is cfg.camera("porch")
+    assert cfg.camera_by_protect_name("FRONT DOOR") is cfg.camera("porch")
     assert cfg.camera_by_protect_name("nope") is None
     assert cfg.visits.start_types == ["vehicle"]
     assert cfg.visits.extend_types == ["vehicle", "person"]
@@ -119,6 +126,7 @@ def test_example_loads_from_file() -> None:
     assert cfg.paths.state_db == Path("/state/protect-visits.sqlite")
     assert [c.key for c in cfg.cameras_by_order] == [
         "gate",
+        "entrance",
         "driveway",
         "circle",
         "porch",
@@ -319,7 +327,7 @@ def test_jwt_settings_optional_when_not_enforced() -> None:
             "cameras[1].plate_direction",
         ),
         (lambda d: d["cameras"][1].__setitem__("key", "gate"), "cameras"),
-        (lambda d: d["cameras"][1].__setitem__("protect_name", "GATE"), "cameras"),
+        (lambda d: d["cameras"][1].__setitem__("protect_name", "FRONT GATE"), "cameras"),
         (lambda d: d["cameras"][2].__setitem__("key", "Bad/Key"), "cameras[2].key"),
         (lambda d: d["render"].__setitem__("timezone", "Mars/Olympus"), "render.timezone"),
         (lambda d: d["protect"].__setitem__("port", "not-a-port"), "protect.port"),

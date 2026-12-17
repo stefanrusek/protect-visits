@@ -27,15 +27,23 @@ REQUIRED_ENV: dict[str, str] = {
     "PV_CF_ACCESS_AUD": "test-aud",
 }
 
+# The cameras the test world uses (fixtures, mocks, expected strings), pinned here so
+# the tests do not depend on the production default ``DEFAULT_CAMERAS``.
+TEST_CAMERAS = (
+    "gate:Gate:outgoing:person,driveway:Driveway:incoming,circle:Circle,"
+    "porch:Porch,garage:Garage:outgoing"
+)
+
 
 def make_config(**env_overrides: str) -> Config:
     """An environment-mode :class:`Config` from :data:`REQUIRED_ENV` plus ``env_overrides``.
 
+    ``PV_CAMERAS`` defaults to :data:`TEST_CAMERAS` (an override wins).
     Does not read ``os.environ``. Example: ``make_config(PV_CAMERAS="gate:Gate")``.
     Paths are the fixed container paths; for a temporary data dir use
     ``cfg.model_copy(update={"paths": PathsConfig(data_dir=..., state_db=...)})``.
     """
-    return config_from_env({**REQUIRED_ENV, **env_overrides})
+    return config_from_env({**REQUIRED_ENV, "PV_CAMERAS": TEST_CAMERAS, **env_overrides})
 
 
 def make_visit(

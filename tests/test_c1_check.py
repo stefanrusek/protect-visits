@@ -9,7 +9,7 @@ import pytest
 from uiprotect.data.types import SmartDetectObjectType
 from uiprotect.exceptions import NvrError
 
-from c0_samples import REQUIRED_ENV, make_config
+from c0_samples import REQUIRED_ENV, TEST_CAMERAS, make_config
 from c1_mocks import MockProtectClient, make_valid_clip, unauthorized
 from protect_visits import cli
 from protect_visits.protect import check as check_mod
@@ -126,6 +126,7 @@ def test_cli_runs_check_protect(
             monkeypatch.delenv(key)
     for key, value in REQUIRED_ENV.items():
         monkeypatch.setenv(key, value)
+    monkeypatch.setenv("PV_CAMERAS", TEST_CAMERAS)
     monkeypatch.setattr(cli, "DEFAULT_CONFIG_PATH", Path("/nonexistent/protect-visits.yaml"))
     monkeypatch.setattr(
         "protect_visits.config.DEFAULT_CONFIG_PATH", Path("/nonexistent/protect-visits.yaml")

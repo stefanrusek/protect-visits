@@ -53,7 +53,7 @@ App settings (read by `worker` and `web`):
 | `PV_PROTECT_USERNAME` | required | The local Protect user. |
 | `PV_PROTECT_PASSWORD` | required | That user's password. |
 | `PV_PROTECT_VERIFY_SSL` | `false` | Verify the UNVR's certificate (it is self-signed). |
-| `PV_CAMERAS` | `gate:Gate:outgoing:person,driveway:Driveway:incoming,circle:Circle,porch:Porch,garage:Garage:outgoing` | In-scope cameras in grid order, each `key:Protect name[:plate direction][:person]`. |
+| `PV_CAMERAS` | `gate:Front Gate:outgoing:person,entrance:Entrance Driveway,driveway:Driveway:incoming,circle:Circle Drive,porch:Front Door,garage:Garage Back:outgoing` | In-scope cameras in grid order, each `key:Protect name[:plate direction][:person]`. |
 | `PV_VISIT_START_TYPES` | `vehicle` | Detection types that open a visit. |
 | `PV_VISIT_EXTEND_TYPES` | `vehicle,person` | Detection types that keep an open visit going. |
 | `PV_VISIT_QUIET_SECONDS` | `30` | Close a visit this long after every detection has ended. |

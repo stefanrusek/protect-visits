@@ -13,15 +13,16 @@ protect:
 
 cameras:                        # in-scope cameras; key = short name used in paths and UI
   - key: gate
-    name: Gate                 # display name
-    protect_name: Gate         # matched to Protect's camera name at startup (case-insensitive)
+    name: Front Gate           # display name
+    protect_name: Front Gate   # matched to Protect's camera name at startup (case-insensitive)
     order: 1                   # grid position and tie-break order
     person_starts_visit: true  # a person alone at the gate is rare and worth recording
     plate_direction: outgoing  # hint only: which way vehicles face this camera for plate reads
-  - {key: driveway, name: Driveway, protect_name: Driveway, order: 2, person_starts_visit: false, plate_direction: incoming}
-  - {key: circle,   name: Circle,   protect_name: Circle,   order: 3, person_starts_visit: false, plate_direction: unknown}
-  - {key: porch,    name: Porch,    protect_name: Porch,    order: 4, person_starts_visit: false, plate_direction: unknown}
-  - {key: garage,   name: Garage,   protect_name: Garage,   order: 5, person_starts_visit: false, plate_direction: outgoing}
+  - {key: entrance, name: Entrance Driveway, protect_name: Entrance Driveway, order: 2, person_starts_visit: false, plate_direction: unknown}
+  - {key: driveway, name: Driveway,          protect_name: Driveway,          order: 3, person_starts_visit: false, plate_direction: incoming}
+  - {key: circle,   name: Circle Drive,      protect_name: Circle Drive,      order: 4, person_starts_visit: false, plate_direction: unknown}
+  - {key: porch,    name: Front Door,        protect_name: Front Door,        order: 5, person_starts_visit: false, plate_direction: unknown}
+  - {key: garage,   name: Garage Back,       protect_name: Garage Back,       order: 6, person_starts_visit: false, plate_direction: outgoing}
   # person_starts_visit defaults to false; plate_direction is one of incoming | outgoing | both | unknown (default unknown)
 
 visits:

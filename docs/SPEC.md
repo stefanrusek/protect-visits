@@ -245,7 +245,7 @@ App settings (read by `worker` and `web` in environment mode). "Required" means 
 | `PV_PROTECT_USERNAME` | required | protect.username (the local Protect user, 3.1) |
 | `PV_PROTECT_PASSWORD` | required | protect.password |
 | `PV_PROTECT_VERIFY_SSL` | `false` | protect.verify_ssl |
-| `PV_CAMERAS` | `gate:Gate:outgoing:person,driveway:Driveway:incoming,circle:Circle,porch:Porch,garage:Garage:outgoing` | cameras (format below) |
+| `PV_CAMERAS` | `gate:Front Gate:outgoing:person,entrance:Entrance Driveway,driveway:Driveway:incoming,circle:Circle Drive,porch:Front Door,garage:Garage Back:outgoing` | cameras (format below) |
 | `PV_VISIT_START_TYPES` | `vehicle` | visits.start_types (comma-separated) |
 | `PV_VISIT_EXTEND_TYPES` | `vehicle,person` | visits.extend_types |
 | `PV_VISIT_QUIET_SECONDS` | `30` | visits.quiet_seconds |
