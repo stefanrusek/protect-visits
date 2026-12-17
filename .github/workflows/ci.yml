@@ -91,11 +91,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Pull like Portainer's re-pull option (the app images must be skipped, not pulled)
+        run: docker compose pull
+
       - name: Build the image
         run: docker compose build worker
 
       - name: Start worker and web
-        run: docker compose up -d --no-build --wait --wait-timeout 120 worker web
+        run: docker compose up -d --wait --wait-timeout 120 worker web
 
       - name: Post the fake scenario's webhooks
         run: docker compose exec -T worker python -m protect_visits.worker.fake post-webhooks

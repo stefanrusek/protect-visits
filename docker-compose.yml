@@ -21,6 +21,8 @@ services:
         PV_GID: "${PV_GID:-1032}"
         PV_BUILD_COMMIT: "${PV_BUILD_COMMIT:-unknown}"
     image: protect-visits:local
+    # Built from this repo on every deploy; never pulled from a registry (Portainer re-pull).
+    pull_policy: build
     command: ["protect-visits", "worker"]
     user: "${PV_UID:-1032}:${PV_GID:-1032}"
     environment:
@@ -92,6 +94,8 @@ services:
         PV_GID: "${PV_GID:-1032}"
         PV_BUILD_COMMIT: "${PV_BUILD_COMMIT:-unknown}"
     image: protect-visits:local
+    # Built from this repo on every deploy; never pulled from a registry (Portainer re-pull).
+    pull_policy: build
     command: ["protect-visits", "web"]
     user: "${PV_UID:-1032}:${PV_GID:-1032}"
     environment:

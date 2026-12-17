@@ -26,7 +26,7 @@ The stack is a Portainer **Git stack** built from this repo and configured only 
 4. Deploy. Then run `protect-visits check-protect` in the worker container's console (see [Check the Protect connection](#check-the-protect-connection)).
 5. In Protect's Alarm Manager, create the alarm: vehicle and person detections on the cameras in `PV_CAMERAS`, action Custom Webhook, method POST, URL `http://192.168.1.5:<PV_WEBHOOK_PORT>/hooks/protect/<PV_WEBHOOK_SECRET>` (`18080` unless you changed it).
 6. Open the site, enable notifications in Settings on each phone, and install the app from Chrome's menu.
-7. Updates: pull and redeploy the stack in Portainer (or turn on its GitOps polling). To force a restart with no change, bump `PV_DEPLOY_NONCE`.
+7. Updates: in Portainer, open the stack and press "Pull and redeploy" (the "Re-pull image" option is fine on or off: the app image is always rebuilt from the repo and never pulled), or turn on its GitOps polling. To force a restart with no change, bump `PV_DEPLOY_NONCE`.
 
 The Web Push (VAPID) keys need no setup: when `PV_VAPID_PUBLIC_KEY` and `PV_VAPID_PRIVATE_KEY` are both unset, a key pair is generated on first start and kept in the `state` volume (`/state/vapid-keys.json`), shared by `worker` and `web`. If that volume is removed, new keys are made and each phone must enable notifications again.
 
