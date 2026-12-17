@@ -56,6 +56,7 @@ def test_json_layout_matches_spec(tmp_path: Path) -> None:
         "detections",
         "plates",
         "error",
+        "replayed",
     ):
         assert key in data
     for key in ("cameras", "outputs", "window", "sequence_plan", "rendered_at", "app_version"):

@@ -8,7 +8,8 @@ handed to a non-blocking ``sink`` (the grouper's input queue); the response is
 Public API (wired by C7):
 
 - :func:`create_webhook_app` builds the FastAPI app (``POST /hooks/protect/{secret}``,
-  ``GET /healthz``).
+  ``GET /healthz`` and, when a ``replay`` handler is given, C12's
+  ``POST /admin/replay/{secret}``).
 - :func:`create_webhook_server` wraps it in a ``uvicorn.Server`` on
   ``webhook.listen`` with logging left to :func:`protect_visits.logging_setup.setup_logging`
   and the webhook path redacted from the access log.
@@ -25,11 +26,20 @@ does not match) ``404`` with the same body as an unknown route; body over
 a sink that raises (e.g. ``queue.Full``) ``503``; otherwise ``204``. Any other
 method on the hook route is also ``404``, so the route is never revealed.
 
+Replay (C12): ``POST /admin/replay/{secret}`` takes a
+:class:`~protect_visits.replay.ReplayRequest` and awaits the ``replay``
+handler on the server's event loop. Same secret check and ``404`` as the hook;
+no handler wired ``503``; body over 4 KB ``413``; malformed JSON, an invalid
+body, ``to`` not after ``from``, a window over 6 hours or an unknown camera key
+``400``; a :class:`ReplayRefusedError` from the handler gives its status (``409``
+while a visit is open); any other handler error ``502``; otherwise ``200`` with
+the handler's JSON.
+
 Secrets: the factory registers ``webhook.secret`` with every
 :class:`~protect_visits.logging_setup.JsonFormatter` on the root logger and adds
 :class:`WebhookPathRedactor` to the ``uvicorn.access`` logger, which rewrites
-``/hooks/protect/<anything>`` to ``/hooks/protect/***`` before any handler sees
-the record. Both are idempotent.
+``/hooks/protect/<anything>`` to ``/hooks/protect/***`` (and the same for
+``/admin/replay/``) before any handler sees the record. Both are idempotent.
 """
 
 from __future__ import annotations
@@ -39,7 +49,7 @@ import json
 import logging
 import os
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -48,17 +58,21 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, Response
+from pydantic import ValidationError
 
 from .. import __version__
 from ..config import CameraConfig, Config
 from ..logging_setup import JsonFormatter
 from ..models import DetectionSignal, ProtectCamera
+from ..replay import MAX_WINDOW, REPLAY_PATH, ReplayRequest
 from ..timeutil import to_iso_z, utc_now
 
 __all__ = [
     "BUILD_COMMIT_ENV",
     "HOOK_PATH",
     "MAX_BODY_BYTES",
+    "MAX_REPLAY_BODY_BYTES",
+    "REPLAY_PATH",
     "TOKEN_HEADER",
     "UNKNOWN_KIND",
     "AcceptedSignal",
@@ -67,6 +81,8 @@ __all__ = [
     "CameraResolver",
     "HealthProvider",
     "PayloadError",
+    "ReplayHandler",
+    "ReplayRefusedError",
     "ResolvedCamera",
     "SignalSink",
     "WebhookPathRedactor",
@@ -83,6 +99,7 @@ log = logging.getLogger(__name__)
 HOOK_PATH = "/hooks/protect/{secret}"
 TOKEN_HEADER = "X-Protect-Visits-Token"
 MAX_BODY_BYTES = 64 * 1024
+MAX_REPLAY_BODY_BYTES = 4 * 1024
 UNKNOWN_KIND = "unknown"
 BUILD_COMMIT_ENV = "PV_BUILD_COMMIT"
 
@@ -108,6 +125,18 @@ SignalSink = Callable[[DetectionSignal], None]
 
 HealthProvider = Callable[[], Mapping[str, object]]
 """Extra fields for ``GET /healthz`` (Protect connectivity, reconcile time, queue depth, ...)."""
+
+ReplayHandler = Callable[[ReplayRequest], Awaitable[Mapping[str, object]]]
+"""Does a C12 replay on the server's event loop and returns the JSON answer."""
+
+
+class ReplayRefusedError(Exception):
+    """Raised by a :data:`ReplayHandler` to answer ``status_code`` with ``detail``."""
+
+    def __init__(self, status_code: int, detail: str) -> None:
+        super().__init__(detail)
+        self.status_code = status_code
+        self.detail = detail
 
 
 def _norm_id(value: str) -> str:
@@ -302,7 +331,7 @@ def parse_alarm_payload(
 
 # -- logging redaction ----------------------------------------------------------------
 
-_HOOK_PATH_RE = re.compile(r"(/hooks/protect/)[^?\s\"']*")
+_HOOK_PATH_RE = re.compile(r"(/hooks/protect/|/admin/replay/)[^?\s\"']*")
 
 
 def _redact(value: object) -> object:
@@ -378,14 +407,17 @@ def create_webhook_app(
     camera_resolver: CameraResolver,
     health: HealthProvider | None = None,
     clock: Callable[[], datetime] = utc_now,
+    replay: ReplayHandler | None = None,
 ) -> FastAPI:
-    """The worker's HTTP app: ``POST /hooks/protect/{secret}`` and ``GET /healthz``.
+    """The worker's HTTP app: ``POST /hooks/protect/{secret}``, ``GET /healthz`` and
+    ``POST /admin/replay/{secret}``.
 
     ``sink`` gets each in-scope signal, on the event loop, and must not block.
     ``camera_resolver`` maps webhook devices to cameras (usually a
     :class:`CameraDirectory`). ``health`` adds fields to ``/healthz`` (it may
     override the defaults). ``clock`` gives ``received_at`` (aware UTC).
-    ``PV_BUILD_COMMIT`` is read when the app is created.
+    ``replay`` does a C12 replay (without it the replay route answers ``503``
+    to a correct secret). ``PV_BUILD_COMMIT`` is read when the app is created.
     """
     expected = config.webhook.secret.encode("utf-8")
     install_log_redaction(config.webhook.secret)
@@ -484,6 +516,67 @@ def create_webhook_app(
         include_in_schema=False,
     )
     async def hook_other_methods() -> Response:
+        return _not_found()
+
+    @app.post(REPLAY_PATH, include_in_schema=False)
+    async def admin_replay(secret: str, request: Request) -> Response:
+        if not authorized(secret, request.headers.get(TOKEN_HEADER)):
+            return _not_found()
+        if replay is None:
+            return _error(503, "Replay is not available in this process")
+        body = bytearray()
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > MAX_REPLAY_BODY_BYTES:
+                return _error(413, "Payload Too Large")
+        try:
+            payload = json.loads(bytes(body))
+        except ValueError:
+            return _error(400, "Malformed JSON")
+        try:
+            req = ReplayRequest.model_validate(payload)
+        except ValidationError as exc:
+            problems = "; ".join(
+                f"{'.'.join(map(str, e['loc'])) or 'body'}: {e['msg']}" for e in exc.errors()
+            )
+            return _error(400, f"Invalid replay request: {problems}")
+        if req.end <= req.start:
+            return _error(400, "'to' must be after 'from'")
+        if req.end - req.start > MAX_WINDOW:
+            hours = MAX_WINDOW.total_seconds() / 3600
+            return _error(400, f"The window is longer than {hours:g} hours")
+        if req.cameras is not None:
+            known = {c.key for c in config.cameras}
+            unknown = [k for k in req.cameras if k not in known]
+            if not req.cameras:
+                return _error(400, "'cameras' must name at least one camera, or be null for all")
+            if unknown:
+                return _error(400, f"Unknown camera key(s): {', '.join(unknown)}")
+        log.info(
+            "replay requested",
+            extra={
+                "from": to_iso_z(req.start),
+                "to": to_iso_z(req.end),
+                "cameras": req.cameras,
+                "dry_run": req.dry_run,
+            },
+        )
+        try:
+            answer = await replay(req)
+        except ReplayRefusedError as exc:
+            log.info("replay refused", extra={"status": exc.status_code, "reason": exc.detail})
+            return _error(exc.status_code, exc.detail)
+        except Exception as exc:
+            log.exception("replay failed")
+            return _error(502, f"Replay failed: {exc}")
+        return JSONResponse(jsonable_encoder(answer), status_code=200)
+
+    @app.api_route(
+        REPLAY_PATH,
+        methods=["GET", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        include_in_schema=False,
+    )
+    async def replay_other_methods() -> Response:
         return _not_found()
 
     @app.get("/healthz", include_in_schema=False)

@@ -28,6 +28,11 @@ The visit runner and the job runner each have their own SQLite connection
 ``status`` is ``ok``, or ``degraded`` while Protect is unreachable; the answer
 is ``200`` either way, since the worker keeps accepting webhooks.
 
+``POST /admin/replay/<secret>`` (C12, used by ``protect-visits replay``) runs
+:meth:`~protect_visits.worker.runner.VisitRunner.replay` on the worker's loop
+(see :meth:`Worker.replay`); the usual tick, export, render and push steps then
+finish the replayed visits.
+
 Shutdown: SIGTERM or SIGINT (``docker stop``) stops the webhook server first
 (no new webhooks), then the visit runner and the job runner. A running stage
 is cancelled: ffmpeg subprocesses are killed and waited for, the job keeps its
@@ -60,11 +65,18 @@ from ..db import open_db
 from ..gateway import ProtectGateway
 from ..models import DetectionSignal
 from ..push import DEFAULT_SENDER, PushSender
+from ..replay import BUSY_DETAIL, ReplayRequest, replay_answer
 from ..timeutil import utc_now
 from .jobs import JobRunner, Notifier, RenderBackend
 from .protect_link import DEFAULT_BACKOFF, ProtectLink
-from .runner import VisitRunner
-from .webhook import CameraDirectory, WebhookStats, create_webhook_app, create_webhook_server
+from .runner import ReplayBusyError, VisitRunner
+from .webhook import (
+    CameraDirectory,
+    ReplayRefusedError,
+    WebhookStats,
+    create_webhook_app,
+    create_webhook_server,
+)
 
 __all__ = ["QUEUE_SIZE", "Worker", "build_gateway", "run"]
 
@@ -161,6 +173,7 @@ class Worker:
             camera_resolver=self.directory,
             health=self.health,
             clock=clock,
+            replay=self.replay,
         )
         self.server: uvicorn.Server | None = None
         if serve_http:
@@ -209,6 +222,28 @@ class Worker:
         if self.fake_info is not None:
             data["fake"] = self.fake_info
         return data
+
+    # -- replay (C12) ------------------------------------------------------------------
+
+    async def replay(self, request: ReplayRequest) -> dict[str, object]:
+        """The ``/admin/replay`` handler: replay a past window through the visit runner."""
+        try:
+            result = await self.runner.replay(
+                request.start, request.end, request.cameras, dry_run=request.dry_run
+            )
+        except ReplayBusyError as exc:
+            raise ReplayRefusedError(409, BUSY_DETAIL) from exc
+        except ValueError as exc:
+            raise ReplayRefusedError(400, str(exc)) from exc
+        except Exception as exc:
+            log.warning("replay: Protect request failed", extra={"error": str(exc)})
+            raise ReplayRefusedError(502, f"Could not list Protect's events: {exc}") from exc
+        return replay_answer(
+            result.detections,
+            result.skipped,
+            dry_run=result.dry_run,
+            tz=self.config.render.tz,
+        )
 
     # -- lifecycle -------------------------------------------------------------------
 

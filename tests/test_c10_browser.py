@@ -128,6 +128,7 @@ class Site:
     busy: Visit  # rendering, not listed
     capped: Visit  # a capped filler
     fillers: list[Visit] = field(default_factory=list)
+    replayed: Visit | None = None  # a filler fed by ``protect-visits replay`` (C12)
 
     def url(self, path: str) -> str:
         return self.base + path
@@ -137,12 +138,16 @@ def seed(config: Config, media: Media) -> Site:
     now = datetime.now(UTC).replace(microsecond=0)
     fillers: list[Visit] = []
     capped: Visit | None = None
+    replayed: Visit | None = None
     for i in range(FILLERS):
         start = now - timedelta(hours=3, minutes=5 * i)
         visit = make_visit(start, event_prefix=f"f{i}", with_plates=i % 3 == 0)
         if i == 1:
             visit = visit.model_copy(update={"capped": True, "end": start + timedelta(minutes=15)})
             capped = visit
+        if i == 2:
+            visit = visit.model_copy(update={"replayed": True})
+            replayed = visit
         seed_visit(config, visit, files={"poster.jpg": media.poster})
         fillers.append(visit)
     assert capped is not None
@@ -158,7 +163,7 @@ def seed(config: Config, media: Media) -> Site:
     seed_visit(config, failed, files={})
     busy = make_visit(now - timedelta(minutes=30), event_prefix="b", state=VisitState.RENDERING)
     seed_visit(config, busy, with_dir=False)
-    return Site("", config, newest, failed, busy, capped, fillers)
+    return Site("", config, newest, failed, busy, capped, fillers, replayed)
 
 
 @pytest.fixture
@@ -259,6 +264,11 @@ def test_list_renders_pages_and_filters(site: Site, browser: Browser) -> None:
     expect(failed).to_contain_text("export failed: camera offline")
     expect(page.locator(f'li[data-visit-id="{site.capped.id}"]')).to_contain_text("15+ min")
     expect(page.locator(f'li[data-visit-id="{site.busy.id}"]')).to_have_count(0)
+    # C12: a replayed visit has a "Replay" badge; a live one has none.
+    assert site.replayed is not None
+    replayed = page.locator(f'li[data-visit-id="{site.replayed.id}"]')
+    expect(replayed.locator(".badge-replay")).to_have_text("Replay")
+    expect(page.locator(".badge-replay")).to_have_count(1)
 
     # Infinite scroll loads the second page.
     page.evaluate("() => window.scrollTo(0, document.documentElement.scrollHeight)")
@@ -282,6 +292,11 @@ def test_list_renders_pages_and_filters(site: Site, browser: Browser) -> None:
     page.locator(f'li[data-visit-id="{site.newest.id}"] a').click()
     expect(page).to_have_url(site.url(f"/visits/{site.newest.id}"))
     expect(page.locator("video#player")).to_be_attached()
+    expect(page.locator(".badge-replay")).to_have_count(0)
+
+    # The replayed visit's page shows the badge too.
+    page.goto(site.url(f"/visits/{site.replayed.id}"))
+    expect(page.locator(".visit-head .badge-replay")).to_have_text("Replay")
 
 
 def test_toggle_switches_source_and_is_remembered(site: Site, browser: Browser) -> None:

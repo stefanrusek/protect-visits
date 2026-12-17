@@ -31,6 +31,7 @@ EXPECTED_COLUMNS = {
         "error",
         "created_at",
         "updated_at",
+        "replayed",
     ],
     "detections": ["event_id", "visit_id", "camera_key", "types", "start", "end"],
     "plates": [
@@ -86,7 +87,7 @@ def test_migrate_creates_schema_on_empty_db(tmp_path: Path) -> None:
     path = tmp_path / "new" / "catalog.sqlite"
     c = db.connect(path)
     assert db.schema_version(c) == 0
-    assert db.migrate(c) == db.CURRENT_SCHEMA_VERSION == 1
+    assert db.migrate(c) == db.CURRENT_SCHEMA_VERSION == 2
     assert _tables(c) == set(EXPECTED_COLUMNS)
     for table, cols in EXPECTED_COLUMNS.items():
         assert [r["name"] for r in c.execute(f"PRAGMA table_info({table})")] == cols
@@ -98,7 +99,7 @@ def test_migrate_creates_schema_on_empty_db(tmp_path: Path) -> None:
     assert pks["event_id"] == 1
     assert c.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert c.execute("PRAGMA foreign_keys").fetchone()[0] == 1
-    assert c.execute("SELECT version FROM schema_version").fetchall()[0][0] == 1
+    assert c.execute("SELECT version FROM schema_version").fetchall()[0][0] == 2
     c.close()
 
 
@@ -107,8 +108,8 @@ def test_migrate_is_idempotent(tmp_path: Path) -> None:
     c = db.open_db(path)
     db.upsert_visit(c, make_visit(), "visits/x")
     before = _dump(c)
-    assert db.migrate(c) == 1
-    assert db.migrate(c) == 1
+    assert db.migrate(c) == 2
+    assert db.migrate(c) == 2
     assert _dump(c) == before
     c.close()
     c2 = db.open_db(path)  # second process start
@@ -135,7 +136,7 @@ def test_concurrent_migrations(tmp_path: Path) -> None:
         t.join()
     assert errors == []
     c = db.connect(path)
-    assert db.schema_version(c) == 1
+    assert db.schema_version(c) == 2
     c.close()
 
 

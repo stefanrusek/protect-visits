@@ -59,7 +59,13 @@ function card(visit) {
           h("span", { class: "card-when", text: when }),
           h("span", { class: "card-duration", text: formatDuration(visit.duration_seconds, visit.capped) }),
         ),
-        failed && h("div", {}, h("span", { class: "badge badge-failed", text: visit.state === "failed" ? "Failed" : visit.state })),
+        (failed || visit.replayed) &&
+          h(
+            "div",
+            { class: "badges" },
+            failed && h("span", { class: "badge badge-failed", text: visit.state === "failed" ? "Failed" : visit.state }),
+            visit.replayed && h("span", { class: "badge badge-replay", text: "Replay", title: "Fed by protect-visits replay" }),
+          ),
         failed && visit.error && h("p", { class: "card-error", text: visit.error }),
         cameras.length > 0 && h("ul", { class: "chips", "aria-label": "Cameras" }, cameras),
         plates.length > 0 && h("ul", { class: "chips", "aria-label": "Plates" }, plates),

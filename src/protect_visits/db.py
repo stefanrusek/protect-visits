@@ -11,6 +11,7 @@ Conventions:
 - ``visits.dir`` holds the visit directory relative to ``paths.data_dir``
   (``visits/YYYY/MM/DD/<id>``, see :func:`protect_visits.visitfile.visit_rel_dir`).
 - ``visits.cameras`` and ``detections.types`` are comma-separated lists.
+- ``visits.replayed`` (added by migration 2) is nullable; ``NULL`` reads as false.
 - Deleting a visit cascades to its detections, plates and job.
 """
 
@@ -134,6 +135,10 @@ MIGRATIONS: list[list[str]] = [
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         )""",
+    ],
+    # version 2 (C12): visits fed by ``protect-visits replay``; NULL (old rows) reads as false
+    [
+        "ALTER TABLE visits ADD COLUMN replayed INTEGER",
     ],
 ]
 
@@ -308,6 +313,7 @@ class VisitRow:
     error: str | None
     created_at: datetime
     updated_at: datetime
+    replayed: bool = False
 
     @property
     def duration_seconds(self) -> float | None:
@@ -332,6 +338,7 @@ def _visit_row(row: sqlite3.Row) -> VisitRow:
         error=row["error"],
         created_at=_req_dt(row["created_at"]),
         updated_at=_req_dt(row["updated_at"]),
+        replayed=bool(row["replayed"]),
     )
 
 
@@ -369,15 +376,16 @@ def upsert_visit(
     with transaction(conn):
         conn.execute(
             """INSERT INTO visits (id, state, start, "end", opened_at, closed_at, capped, dir,
-                                   cameras, plate_count, has_plate, error, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                   cameras, plate_count, has_plate, error, created_at, updated_at,
+                                   replayed)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT (id) DO UPDATE SET
                    state = excluded.state, start = excluded.start, "end" = excluded."end",
                    opened_at = excluded.opened_at, closed_at = excluded.closed_at,
                    capped = excluded.capped, dir = COALESCE(excluded.dir, visits.dir),
                    cameras = excluded.cameras, plate_count = excluded.plate_count,
                    has_plate = excluded.has_plate, error = excluded.error,
-                   updated_at = excluded.updated_at""",
+                   updated_at = excluded.updated_at, replayed = excluded.replayed""",
             (
                 visit.id,
                 visit.state.value,
@@ -393,6 +401,7 @@ def upsert_visit(
                 visit.error,
                 stamp,
                 stamp,
+                int(visit.replayed),
             ),
         )
         conn.execute("DELETE FROM detections WHERE visit_id = ?", (visit.id,))
@@ -466,6 +475,7 @@ def get_visit(conn: sqlite3.Connection, visit_id: str) -> Visit | None:
         detections=detections,
         plates=plates,
         error=row.error,
+        replayed=row.replayed,
     )
 
 

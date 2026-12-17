@@ -315,6 +315,7 @@ export async function render(main, ctx) {
     h("h1", { text: formatWhen(detail.start) || "Visit" }),
     h("span", { class: "muted", text: formatDuration(detail.duration_seconds, detail.capped) }),
     detail.state !== "ready" && h("span", { class: "badge badge-failed", text: detail.state === "failed" ? "Failed" : detail.state }),
+    detail.replayed && h("span", { class: "badge badge-replay", text: "Replay", title: "Fed by protect-visits replay" }),
   );
   const cameraChips = h(
     "ul",

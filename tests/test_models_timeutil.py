@@ -92,4 +92,5 @@ def test_signal_and_visit_state() -> None:
         "detections",
         "plates",
         "error",
+        "replayed",
     }

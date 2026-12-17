@@ -163,6 +163,7 @@ def _summary(
         "end": _iso(row.end),
         "duration_seconds": row.duration_seconds,
         "capped": row.capped,
+        "replayed": row.replayed,
         "cameras": [{"key": k, "name": ctx.camera_name(k)} for k in _camera_keys(ctx, row.cameras)],
         "plates": _unique_plates(reads),
         "plate_count": row.plate_count,

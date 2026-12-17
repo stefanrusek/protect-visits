@@ -111,6 +111,7 @@ def test_list_summary_shape(seeded: Seeded) -> None:
         "end": to_iso_z(seeded.r1.end),  # type: ignore[arg-type]
         "duration_seconds": 218.0,
         "capped": False,
+        "replayed": False,
         "cameras": [
             {"key": "gate", "name": "Gate"},
             {"key": "driveway", "name": "Driveway"},

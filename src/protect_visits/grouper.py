@@ -47,6 +47,16 @@ Choices this module makes where the spec is silent (documented for C7/C4):
   visit opens, those that would have joined it under rule 2 are added. So a
   person seen just before the car is part of the visit whatever the arrival
   order.
+- **Unassigned detections only join while the visit is open in event time.**
+  An unassigned detection is added to an open visit only if it starts before
+  the visit's deadline (and cap), as with any other detection; whenever a
+  detection is added, the unassigned ones are checked again, since the deadline
+  may have moved. This matters for :meth:`Grouper.feed_past`: a recent person
+  at the porch must not join a visit from yesterday.
+- **Past detections** (C12 replay) are fed with :meth:`Grouper.feed_past`: the
+  same as feeding them in start order, except that a recent cap's block (rule 5)
+  does not apply to them, since they are not part of that capped visit. A
+  later block is never replaced by an earlier one.
 - ``opened_at``/``start``: ``start`` is the earliest detection start, which can
   be earlier than ``opened_at`` (by at most ``quiet``) when such a detection
   joins.
@@ -223,6 +233,12 @@ class Grouper:
             return []
         return [d.event_id for d in self._open.sorted_detections() if d.end is None]
 
+    def open_event_ids(self) -> list[str]:
+        """Event ids of the open visit's detections (empty when none is open)."""
+        if self._open is None:
+            return []
+        return [d.event_id for d in self._open.sorted_detections()]
+
     def knows(self, event_id: str) -> bool:
         """Whether the event is grouped (open or closed visit) or held as unassigned."""
         return (
@@ -290,6 +306,20 @@ class Grouper:
             self._open_with(d)
         else:
             self._unassigned[d.event_id] = d
+
+    def feed_past(self, detections: Iterable[Detection], now: datetime) -> None:
+        """Feed past detections in start order (C12 replay).
+
+        Like :func:`feed_all`, but the block left by a capped visit (rule 5)
+        does not stop them from opening a visit; the block is kept for later
+        detections.
+        """
+        saved = self._blocked_until
+        self._blocked_until = None
+        try:
+            feed_all(self, detections, now)
+        finally:
+            self._blocked_until = _later(saved, self._blocked_until)
 
     def tick(self, now: datetime) -> list[Visit]:
         """Close what is due at ``now``; returns the visits that just closed."""
@@ -374,21 +404,21 @@ class Grouper:
 
     def _add(self, o: _OpenVisit, d: Detection) -> None:
         o.detections[d.event_id] = d
-        before = o.opened_at
         self._maybe_lower_opened_at(o, d)
-        if o.opened_at != before:
-            self._absorb(o)
+        self._absorb(o)
 
     def _absorb(self, o: _OpenVisit) -> None:
         """Add unassigned detections that rule 2 would have added to ``o``.
 
-        Adding one can move ``opened_at`` back, so repeat until nothing changes.
+        Only those that start while ``o`` is still open in event time (before its
+        deadline and cap). Adding one can move ``opened_at`` back or the deadline
+        forward, so repeat until nothing changes.
         """
         changed = True
         while changed:
             changed = False
             for u in sorted(self._unassigned.values(), key=lambda x: (x.start, x.event_id)):
-                if self._can_join(o, u):
+                if self._can_join(o, u) and not self._over_by(o, u.start):
                     del self._unassigned[u.event_id]
                     o.detections[u.event_id] = u
                     self._maybe_lower_opened_at(o, u)
@@ -402,6 +432,14 @@ class Grouper:
         log.info(
             "visit opened",
             extra={"visit_id": o.id, "event_id": d.event_id, "camera_key": d.camera_key},
+        )
+
+    def _over_by(self, o: _OpenVisit, start: datetime) -> bool:
+        """Whether ``o`` was over (closed or capped, in event time) before ``start``."""
+        cap_at = o.opened_at + self._cap
+        deadline = o.deadline(self._quiet)
+        return (deadline is not None and deadline <= cap_at and start >= deadline) or (
+            start >= cap_at
         )
 
     def _close_if_over_by(self, start: datetime, now: datetime) -> None:
@@ -424,7 +462,7 @@ class Grouper:
         cap_at = o.opened_at + self._cap
         if capped:
             end = cap_at
-            self._blocked_until = cap_at
+            self._blocked_until = _later(self._blocked_until, cap_at)
         else:
             end = max(d.end for d in detections if d.end is not None)
         visit = Visit(
@@ -467,6 +505,14 @@ class Grouper:
         }
         if self._blocked_until is not None and self._blocked_until < long_horizon:
             self._blocked_until = None
+
+
+def _later(a: datetime | None, b: datetime | None) -> datetime | None:
+    if a is None:
+        return b
+    if b is None:
+        return a
+    return max(a, b)
 
 
 def _ctx(d: Detection) -> dict[str, object]:

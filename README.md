@@ -40,6 +40,16 @@ The Web Push (VAPID) keys need no setup: when `PV_VAPID_PUBLIC_KEY` and `PV_VAPI
 
 The exit status is 0 when every step passed. If the export step is refused, raise the Protect user's role one step and run it again.
 
+## Test with a past visit
+
+To try the whole pipeline on a visit Protect already recorded (yesterday's delivery, say) instead of waiting for a car, replay its time window. In Portainer, open Containers, the stack's `worker` container, Console, connect with `/bin/sh`, and run:
+
+```sh
+protect-visits replay --from "2026-12-16 14:05" --to "2026-12-16 14:20"
+```
+
+Times are local (`PV_TIMEZONE`), seconds are optional, and the window is at most 6 hours; add `--camera gate` (repeatable) to limit the cameras. The running worker feeds Protect's detections from that window to the grouper, and the visit then closes, exports, renders and notifies as usual, marked "Replay" in the list and in the notification title. It is refused while a live visit is open; try again a minute later. `--dry-run` only lists the detections it would feed, and running the same replay twice is harmless: the second run finds nothing new.
+
 ## Environment variables
 
 Required variables have no default; startup fails with a message naming the one that is missing. An empty value counts as unset.

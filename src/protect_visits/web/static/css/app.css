@@ -314,6 +314,17 @@ main {
   color: var(--danger);
 }
 
+.badge-replay {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .toast {
   position: fixed;
   left: 12px;

@@ -39,8 +39,17 @@ Behaviour:
   transaction the visit is stored as ``closed``, a job row is created at stage
   ``export`` with ``next_attempt_at = closed_at + export.settle_seconds``, and
   the grouper state is saved without that visit.
+- **Replay** (C12). :meth:`VisitRunner.replay` lists Protect's events in a past
+  window and feeds the fresh ones (not known to the grouper, not in the
+  catalog) in start order, like the reconciler, via :meth:`Grouper.feed_past`.
+  It raises :class:`ReplayBusyError` while a visit is open. Their event ids
+  are remembered (in the saved state) until their visit is stored, which then
+  gets ``replayed=True``. The extra pre-close ``list_events`` is skipped for a
+  visit that holds replayed detections (the replay already listed the window,
+  and the visit's start may be days ago); the next tick closes it.
 - **State.** After every change the grouper's :meth:`~Grouper.snapshot`, plus
-  the list of visits that have closed but are not stored yet, is saved as JSON
+  the list of visits that have closed but are not stored yet and the replayed
+  event ids, is saved as JSON
   in ``grouper_state`` under :data:`STATE_KEY`. On startup it is restored, any
   closed-but-unstored visits are stored, and open detections are polled at once.
   An unreadable state is logged and replaced by a fresh one.
@@ -60,7 +69,8 @@ import asyncio
 import json
 import logging
 import sqlite3
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -80,12 +90,26 @@ from ..models import Detection, DetectionSignal, PlateRead, Visit, VisitState
 from ..protect.cameras import CameraMap, map_cameras
 from ..timeutil import to_iso_z, utc_now
 
-__all__ = ["STATE_KEY", "STATE_VERSION", "VisitRunner"]
+__all__ = ["STATE_KEY", "STATE_VERSION", "ReplayBusyError", "ReplayResult", "VisitRunner"]
 
 log = logging.getLogger(__name__)
 
 STATE_KEY = "grouper"
 STATE_VERSION = 1
+
+
+class ReplayBusyError(Exception):
+    """A replay was asked for while a visit is open (C12)."""
+
+
+@dataclass(frozen=True, slots=True)
+class ReplayResult:
+    """What :meth:`VisitRunner.replay` fed (or, with ``dry_run``, would feed)."""
+
+    detections: list[Detection]  # fresh detections, in start order
+    skipped: int  # listed but already known to the grouper or stored in the catalog
+    dry_run: bool
+
 
 Clock = Callable[[], datetime]
 Sleep = Callable[[float], Awaitable[None]]
@@ -147,6 +171,7 @@ class VisitRunner:
         self.signal_window = timedelta(seconds=signal_window_seconds)
 
         self._closing: list[Visit] = []  # closed by the grouper, not stored yet
+        self._replayed: set[str] = set()  # replayed event ids whose visit is not stored yet
         self._persisted_state: str | None = None
         self._resolving: set[asyncio.Task[None]] = set()
         self._tasks: list[asyncio.Task[None]] = []
@@ -331,9 +356,7 @@ class VisitRunner:
                 self.last_reconcile_error = str(exc)
             log.warning("reconcile failed", extra={"error": str(exc)})
             return 0
-        unseen = [d for d in events if not self.grouper.knows(d.event_id)]
-        stored = self._stored_event_ids([d.event_id for d in unseen])
-        fresh = [d for d in unseen if d.event_id not in stored]
+        fresh = self._fresh(events)
         if fresh:
             log.info(
                 "reconcile found unseen detections",
@@ -346,11 +369,55 @@ class VisitRunner:
             self.last_reconcile_error = None
         return len(fresh)
 
+    async def replay(
+        self,
+        start: datetime,
+        end: datetime,
+        camera_keys: Sequence[str] | None = None,
+        *,
+        dry_run: bool = False,
+    ) -> ReplayResult:
+        """Feed the fresh Protect events of a past window (spec C12).
+
+        ``camera_keys`` limits the cameras (default: every configured camera);
+        an unknown key raises ``ValueError``. Raises :class:`ReplayBusyError`
+        while a visit is open, and lets a Protect error propagate. With
+        ``dry_run`` nothing is fed. The visits close on a later :meth:`tick`.
+        """
+        configured = [c.key for c in self.config.cameras_by_order]
+        keys = configured if camera_keys is None else list(dict.fromkeys(camera_keys))
+        unknown = [k for k in keys if k not in configured]
+        if unknown:
+            raise ValueError(f"unknown camera key(s): {', '.join(unknown)}")
+        self._check_not_busy()
+        cmap = await self._cameras()
+        ids = {cmap.protect_id(k) for k in keys if k in cmap.key_to_id}
+        events = [
+            d for d in await self.gateway.list_events(start, end, ids) if d.camera_key in keys
+        ]
+        fresh = sorted(self._fresh(events), key=lambda d: (d.start, d.event_id))
+        result = ReplayResult(detections=fresh, skipped=len(events) - len(fresh), dry_run=dry_run)
+        if dry_run or not fresh:
+            return result
+        self._check_not_busy()  # a visit may have opened while Protect answered
+        self._replayed.update(d.event_id for d in fresh)
+        self._feed(fresh, past=True)
+        log.info(
+            "replay fed past detections",
+            extra={
+                "from": to_iso_z(start),
+                "to": to_iso_z(end),
+                "event_ids": [d.event_id for d in fresh],
+                "skipped": result.skipped,
+            },
+        )
+        return result
+
     async def tick(self) -> list[Visit]:
         """Tick the grouper and store every visit that closed. Returns the stored visits."""
         now = self._clock()
         ov = self.grouper.open_visit
-        if ov is not None and self.grouper.close_due(now):
+        if ov is not None and self.grouper.close_due(now) and not self._open_is_replayed():
             key = (ov.id, ov.deadline or now)
             if self._preclose_checked != key:
                 self._preclose_checked = key
@@ -359,6 +426,7 @@ class VisitRunner:
         closed = self.grouper.tick(now)
         if closed:
             self._closing.extend(closed)
+        if self._forget_replayed() or closed:
             self._save_state()
         return await self._persist_closing()
 
@@ -432,10 +500,42 @@ class VisitRunner:
         result = await self._retrying("list_events", newest)
         return result if isinstance(result, Detection) else None
 
-    def _feed(self, detections: Iterable[Detection]) -> None:
+    def _check_not_busy(self) -> None:
+        ov = self.grouper.open_visit
+        if ov is not None:
+            raise ReplayBusyError(f"visit {ov.id} is open")
+
+    def _open_is_replayed(self) -> bool:
+        return bool(self._replayed) and any(
+            event_id in self._replayed for event_id in self.grouper.open_event_ids()
+        )
+
+    def _forget_replayed(self) -> bool:
+        """Drop replayed ids the grouper has forgotten (detections that joined no visit).
+
+        Returns whether any were dropped.
+        """
+        if not self._replayed:
+            return False
+        closing = {d.event_id for v in self._closing for d in v.detections}
+        kept = {e for e in self._replayed if e in closing or self.grouper.knows(e)}
+        dropped = len(kept) != len(self._replayed)
+        self._replayed = kept
+        return dropped
+
+    def _fresh(self, events: Sequence[Detection]) -> list[Detection]:
+        """The events the grouper does not know and the catalog does not hold."""
+        unseen = [d for d in events if not self.grouper.knows(d.event_id)]
+        stored = self._stored_event_ids([d.event_id for d in unseen])
+        return [d for d in unseen if d.event_id not in stored]
+
+    def _feed(self, detections: Iterable[Detection], *, past: bool = False) -> None:
         now = self._clock()
-        for d in sorted(detections, key=lambda x: (x.start, x.event_id)):
-            self.grouper.on_detection(d, now)
+        if past:
+            self.grouper.feed_past(detections, now)
+        else:
+            for d in sorted(detections, key=lambda x: (x.start, x.event_id)):
+                self.grouper.on_detection(d, now)
         self._save_state()
 
     def _stored_event_ids(self, event_ids: list[str]) -> set[str]:
@@ -455,6 +555,8 @@ class VisitRunner:
             "grouper": self.grouper.snapshot(),
             "closing": [v.model_dump(mode="json") for v in self._closing],
         }
+        if self._replayed:
+            state["replayed"] = sorted(self._replayed)
         return json.dumps(state, separators=(",", ":"), sort_keys=True)
 
     def _save_state(self) -> None:
@@ -476,12 +578,14 @@ class VisitRunner:
                 raise GrouperSnapshotError("unsupported runner state version")
             self.grouper.restore(state["grouper"])
             self._closing = [Visit.model_validate(v) for v in state.get("closing", [])]
+            self._replayed = {str(e) for e in state.get("replayed", [])}
         except (ValueError, KeyError, TypeError) as exc:
             log.error(
                 "saved grouper state is unreadable; starting fresh", extra={"error": str(exc)}
             )
             self.grouper.restore(self._initial_snapshot)
             self._closing = []
+            self._replayed = set()
             self._persisted_state = None
             self._save_state()
             return
@@ -542,7 +646,12 @@ class VisitRunner:
         closed_at = visit.closed_at or self._clock()
         settle = timedelta(seconds=self.config.export.settle_seconds)
         before = list(self._closing)
+        before_replayed = set(self._replayed)
         self._closing = [v for v in self._closing if v.id != visit.id]
+        event_ids = {d.event_id for d in visit.detections}
+        if event_ids & self._replayed:
+            visit = visit.model_copy(update={"replayed": True})
+            self._replayed -= event_ids
         try:
             with transaction(self.conn):
                 conflicts = self._stored_event_ids_elsewhere(visit)
@@ -567,6 +676,7 @@ class VisitRunner:
                 self._save_state()
         except BaseException:
             self._closing = before
+            self._replayed = before_replayed
             self._persisted_state = None
             raise
         if not visit.detections:
@@ -580,6 +690,7 @@ class VisitRunner:
                 "start": to_iso_z(visit.start),
                 "end": _iso(visit.end),
                 "capped": visit.capped,
+                "replayed": visit.replayed,
                 "detections": len(visit.detections),
                 "plates": [p.plate for p in visit.plates],
             },

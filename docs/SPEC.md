@@ -343,6 +343,7 @@ class Visit(BaseModel):
     detections: list[Detection]
     plates: list[PlateRead]
     error: str | None
+    replayed: bool = False             # fed by `protect-visits replay` (C12)
 
 class VisitState(StrEnum):
     OPEN = "open"
@@ -374,7 +375,7 @@ All times ISO 8601 UTC with `Z`.
 
 ### 4.4 Database schema (SQLite, migrations owned by C0)
 
-- `visits(id TEXT PK, state TEXT, start TEXT, end TEXT, opened_at TEXT, closed_at TEXT, capped INT, dir TEXT, cameras TEXT /*csv keys*/, plate_count INT, has_plate INT, error TEXT, created_at TEXT, updated_at TEXT)`; index on `start DESC`.
+- `visits(id TEXT PK, state TEXT, start TEXT, end TEXT, opened_at TEXT, closed_at TEXT, capped INT, dir TEXT, cameras TEXT /*csv keys*/, plate_count INT, has_plate INT, error TEXT, created_at TEXT, updated_at TEXT, replayed INT /*nullable, added by migration 2 for C12; NULL reads as false*/)`; index on `start DESC`.
 - `detections(event_id TEXT, visit_id TEXT FK, camera_key TEXT, types TEXT, start TEXT, end TEXT, PRIMARY KEY(event_id))`.
 - `plates(id INTEGER PK, visit_id TEXT FK, plate TEXT, raw TEXT, camera_key TEXT, event_id TEXT, at TEXT, confidence INT, matched_name TEXT, direction_hint TEXT)`; index on `plate`.
 - `jobs(visit_id TEXT PK, stage TEXT, attempts INT, next_attempt_at TEXT, last_error TEXT)`.
@@ -577,7 +578,7 @@ Acceptance:
 Owns: `send_visit_notification(visit)` using `pywebpush` with VAPID keys from `resolve_vapid_keys` (4.1.1); subscription storage functions; pruning.
 
 Rules:
-- Payload JSON: `{"title": "Visit at 2:14 PM", "body": "Gate, Driveway, Circle, Porch · 4 min · Plate ABC123", "url": "/visits/<id>", "image": "/media/<id>/poster.jpg", "tag": "<visit id>"}`. Under 3 KB.
+- Payload JSON: `{"title": "Visit at 2:14 PM", "body": "Gate, Driveway, Circle, Porch · 4 min · Plate ABC123", "url": "/visits/<id>", "image": "/media/<id>/poster.jpg", "tag": "<visit id>"}`. Under 3 KB. A replayed visit's title starts with `Replay: ` (C12).
 - Send to every subscription; a `404` or `410` response deletes that subscription; other errors are logged and kept.
 - TTL 24 hours, urgency `normal`.
 
@@ -594,7 +595,7 @@ Endpoints:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/api/visits?before=<id>&limit=30&camera=<key>&has_plate=<bool>` | newest-first list: id, start, duration, cameras, plates, state, poster URL |
+| GET | `/api/visits?before=<id>&limit=30&camera=<key>&has_plate=<bool>` | newest-first list: id, start, duration, cameras, plates, state, poster URL, `replayed` (C12) |
 | GET | `/api/visits/{id}` | full visit incl. detections, plates, sequence plan, outputs |
 | DELETE | `/api/visits/{id}` | deletes files and rows; `409` if state is `open`, `closed`, `exporting` or `rendering` |
 | GET | `/api/stats/plates?days=30` | plate-reliability stats (below) |
@@ -708,9 +709,10 @@ Why: Stefan wants to test the whole pipeline on a real visit Protect already rec
 
 Command: `protect-visits replay --from "YYYY-MM-DD HH:MM" --to "YYYY-MM-DD HH:MM" [--camera KEY ...] [--dry-run]`.
 - Times are local wall-clock in `PV_TIMEZONE` (seconds optional; ISO `T` separator also accepted). `--to` must be after `--from`, and the window is at most 6 hours. `--camera` takes keys from `PV_CAMERAS` and may repeat; the default is every configured camera.
-- The command does not do the work itself: it sends `POST http://127.0.0.1:8080/admin/replay/<PV_WEBHOOK_SECRET>` to the running worker in the same container (JSON body `{"from": ISO-UTC, "to": ISO-UTC, "cameras": [keys] or null, "dry_run": bool}`), so the one running grouper, exporter, renderer and push sender do it. It prints the worker's answer in plain lines and exits 0 on success, 1 on a refusal or error (with the reason), 2 on bad arguments. A wrong secret gets 404, the same as a wrong webhook secret.
-- In the worker: the endpoint lives on the webhook app (C2) and uses the same secret check. It refuses with 409 while a visit is open, because past detections cannot join a live visit (the reply says to try again in a minute). Otherwise it lists Protect events in the window for the chosen cameras (the reconciler's `list_events` path), drops event ids the grouper already knows or the catalog already stores (so running it twice does nothing new), and feeds the rest in start order through the same path as the reconciler. Visits close as usual: their quiet period is already over, so the next tick closes them and the normal export, render, catalog and push steps follow. `dry_run` lists what would be fed without feeding it.
-- The reply lists, per fed detection, the camera key, local start time, type and event id, plus counts of fed and skipped (already known) detections. It does not wait for rendering.
+- The command does not do the work itself: it sends `POST http://127.0.0.1:8080/admin/replay/<PV_WEBHOOK_SECRET>` to the running worker in the same container (the port is the webhook's listen port, 8080 unless a config file changes `webhook.listen`; JSON body `{"from": ISO-UTC, "to": ISO-UTC, "cameras": [keys] or null, "dry_run": bool}`), so the one running grouper, exporter, renderer and push sender do it. It prints the worker's answer in plain lines and exits 0 on success, 1 on a refusal or error (with the reason, including a worker it cannot reach), 2 on bad arguments (checked before any request). A wrong secret gets 404, the same as a wrong webhook secret. The worker checks the body again (400 for a bad window or unknown camera key) and answers 503 if replay is not wired in.
+- In the worker: the endpoint lives on the webhook app (C2) and uses the same secret check. It refuses with 409 while a visit is open, because past detections cannot join a live visit (the reply says to try again in a minute). Otherwise it lists Protect events in the window for the chosen cameras (the reconciler's `list_events` path), drops event ids the grouper already knows or the catalog already stores (so running it twice does nothing new), and feeds the rest in start order through the same path as the reconciler. Visits close as usual: their quiet period is already over, so the next tick closes them and the normal export, render, catalog and push steps follow (the reconciler's extra pre-close `list_events` from the visit's start is skipped for a visit holding replayed detections, since the replay already listed the window). `dry_run` lists what would be fed without feeding it (it is also refused with 409 while a visit is open).
+- Grouping past detections: a recent cap's block (C3 rule 5) does not stop replayed detections from opening a visit, since they are not part of that capped visit; the block stays for live detections. And an unassigned detection joins an open visit only if it starts before that visit's deadline and cap in event time (this keeps a person seen at the porch a few minutes ago out of yesterday's replayed visit; in a live run it changes nothing, because a detection that starts after the deadline would have found the visit closed).
+- The reply (JSON: `dry_run`, `fed`, `skipped`, `timezone`, `detections`) lists, per fed (or, with `dry_run`, would-be-fed) detection, the camera key, start in UTC and local time, types and event id, plus counts of fed and skipped (already known) detections. It does not wait for rendering. A detection that joins no visit (say, a person at the porch alone) is not stored, so once the grouper forgets it (about 35 minutes) a later replay of the same window lists it again; it still makes no visit.
 - Marking: every visit that contains at least one replayed detection is marked `replayed: true`. This is stored in `visit.json` and the catalog (a new nullable column via a migration; old rows read as false), returned by the API, shown as a "Replay" badge on the visit list and visit page, and the push notification title starts with "Replay: ". Replayed event ids are kept in the worker's saved state so a restart before the visit closes keeps the mark.
 
 Acceptance:

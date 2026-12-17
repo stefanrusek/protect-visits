@@ -84,6 +84,7 @@ class Visit(BaseModel):
     detections: list[Detection]
     plates: list[PlateRead]
     error: str | None
+    replayed: bool = False  # fed by ``protect-visits replay`` (C12), not live
 
 
 class ProtectCamera(BaseModel):

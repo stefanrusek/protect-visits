@@ -285,7 +285,7 @@ const visit = (i, extra = {}) => ({
   ...extra,
 });
 const detail = {
-  ...visit(1),
+  ...visit(1, { replayed: true }),
   cameras: [
     {
       key: "gate",
@@ -354,7 +354,10 @@ const { main, store, hist } = install((path, init) => {
       };
     return {
       body: {
-        visits: [visit(10), visit(9, { state: "failed", error: "boom", poster_url: null })],
+        visits: [
+          visit(10, { replayed: true }),
+          visit(9, { state: "failed", error: "boom", poster_url: null }),
+        ],
         next_before: null,
       },
     };
@@ -425,6 +428,9 @@ cards = main.querySelectorAll(".card");
 assert.equal(cards.length, 32);
 assert.match(main.textContent, /Failed/);
 assert.match(main.textContent, /That's all the visits/);
+// C12: a replayed visit carries a "Replay" badge; the others do not
+assert.equal(main.querySelectorAll(".badge-replay").length, 1);
+assert.equal(main.querySelectorAll(".badge-replay")[0].textContent, "Replay");
 const sel = main.querySelector("select");
 assert.deepEqual(
   sel.options.map((o) => o.textContent),
@@ -452,6 +458,7 @@ const seqBtn = main.querySelectorAll("button").find((b) => b.dataset.mode === "s
 seqBtn.dispatch("click");
 assert.equal(video.getAttribute("src"), "/media/01JV0001/sequence.mp4");
 assert.equal(store["pv.videoMode"], "sequence");
+assert.equal(main.querySelectorAll(".badge-replay").length, 1);
 assert.match(main.textContent, /ABC123/);
 assert.match(main.textContent, /read as “abc-123”/);
 assert.match(main.textContent, /export refused/);

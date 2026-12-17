@@ -188,7 +188,8 @@ def format_visit_payload(visit: Visit, config: Config) -> dict[str, str]:
     ``{"title": "Visit at 2:14 PM", "body": "Gate, Driveway · 4 min · Plate ABC123",
     "url": "/visits/<id>", "image": "/media/<id>/poster.jpg", "tag": "<id>"}``
 
-    The title uses the visit's start in ``render.timezone``. The body joins the
+    The title uses the visit's start in ``render.timezone``, prefixed with
+    ``Replay: `` for a replayed visit (C12). The body joins the
     cameras that saw something (display names, grid order), the duration (see
     :func:`format_duration`) and the distinct plates (at most
     :data:`MAX_PLATES_SHOWN`, then ``+N more``) with `` · ``, leaving out a part
@@ -202,7 +203,7 @@ def format_visit_payload(visit: Visit, config: Config) -> dict[str, str]:
     ]
     local_start = visit.start.astimezone(config.render.tz)
     payload = {
-        "title": f"Visit at {_clock(local_start)}",
+        "title": ("Replay: " if visit.replayed else "") + f"Visit at {_clock(local_start)}",
         "body": _SEPARATOR.join(p for p in parts if p),
         "url": f"/visits/{visit.id}",
         "image": f"/media/{visit.id}/poster.jpg",
