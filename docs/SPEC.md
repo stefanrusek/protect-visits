@@ -32,8 +32,8 @@ This document is the input to an unattended implementation pipeline. Section 5 s
 
 | Item | Value |
 | --- | --- |
-| Protect host | UniFi UNVR, Protect 7.4.118 |
-| Docker host | Dell PowerEdge, docker compose |
+| Protect host | UniFi UNVR, Protect 7.4.118, at 192.168.1.4 |
+| Docker host | Dell PowerEdge, docker compose, at 192.168.1.5 on the main LAN; it reaches the NAS over a separate direct link with its own address (from Stefan's NAS compose snippet, 7.2) |
 | Output storage | NAS, mounted into the containers the way Stefan's existing NAS compose snippet does it (see 7.2) |
 | Site hostname | `cameras.windsor.rusek.org` |
 | Default in-scope cameras | gate, driveway, circle, porch, garage (configurable) |
@@ -154,7 +154,7 @@ One YAML file at `/config/protect-visits.yaml`, with secrets from environment va
 
 ```yaml
 protect:
-  host: 192.168.1.10           # UNVR address
+  host: 192.168.1.4            # UNVR address
   port: 443
   username: ${PROTECT_USERNAME}
   password: ${PROTECT_PASSWORD}
@@ -559,14 +559,14 @@ Owns: `Dockerfile` (python:3.12-slim + ffmpeg + DejaVu fonts, non-root user, `HE
 
 Compose:
 - Services `worker`, `web`, `cloudflared` as in 2.1; `restart: unless-stopped`.
-- `worker` publishes `8080` bound to the PowerEdge's LAN address (from `.env`), not `0.0.0.0` on all interfaces.
+- `worker` publishes `8080` bound to the PowerEdge's main LAN address (`LAN_IP=192.168.1.5` in `.env.example`), not `0.0.0.0` on all interfaces, so it is not exposed on the direct NAS link.
 - `web` publishes nothing; `cloudflared` reaches it on the compose network.
 - Volumes: the NAS to `/data` in both app containers, **PLACEHOLDER**: copy the mount pattern from Stefan's existing NAS compose snippet (7.2) once he provides it; until then a bind mount of `${NAS_PATH}` from `.env`; named volume `state` to `/state` in both; config directory read-only to `/config`.
 - `TZ` from `.env`.
 
 README steps (each a short numbered list):
 1. Create the local Protect user and role (3.1).
-2. Create the Alarm Manager alarm: trigger on vehicle detections on the five cameras and person detections on the five cameras (the worker decides which people open a visit), action Custom Webhook, POST, URL `http://<poweredge-lan-ip>:8080/hooks/protect/<secret>`.
+2. Create the Alarm Manager alarm: trigger on vehicle detections on the five cameras and person detections on the five cameras (the worker decides which people open a visit), action Custom Webhook, POST, URL `http://192.168.1.5:8080/hooks/protect/<secret>`.
 3. Give the containers NAS access as in Stefan's existing NAS compose snippet (placeholder until provided, see 7.2).
 4. Generate VAPID keys with `docker compose run --rm worker protect-visits vapid-keys`.
 5. Create the Cloudflare Tunnel and the public hostname `cameras.windsor.rusek.org` pointing to `http://web:8000`; put the tunnel token in `.env`.
