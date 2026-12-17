@@ -33,8 +33,8 @@ This document is the input to an unattended implementation pipeline. Section 5 s
 | Item | Value |
 | --- | --- |
 | Protect host | UniFi UNVR, Protect 7.4.118, at 192.168.1.4 |
-| Docker host | Dell PowerEdge, docker compose, at 192.168.1.5 on the main LAN; it reaches the NAS over a separate direct link with its own address (from Stefan's NAS compose snippet, 7.2) |
-| Output storage | NAS, mounted into the containers the way Stefan's existing NAS compose snippet does it (see 7.2) |
+| Docker host | Dell PowerEdge, docker compose, at 192.168.1.5 on the main LAN; it reaches the NAS over a separate direct link |
+| Output storage | NAS at 10.100.0.5 (direct link), NFSv4, mounted by Docker as a named NFS volume; files owned by UID/GID 1032 |
 | Site hostname | `cameras.windsor.rusek.org` |
 | Default in-scope cameras | gate, driveway, circle, porch, garage (configurable) |
 | Public access | Cloudflare Tunnel + Cloudflare Access (Zero Trust) |
@@ -555,19 +555,33 @@ Acceptance:
 
 ### C11. Packaging and deployment
 
-Owns: `Dockerfile` (python:3.12-slim + ffmpeg + DejaVu fonts, non-root user, `HEALTHCHECK`), `docker-compose.yml`, `.env.example`, `config/protect-visits.example.yaml`, and README deployment steps.
+Owns: `Dockerfile` (python:3.12-slim + ffmpeg + DejaVu fonts, runs as UID/GID 1032 with `/state` pre-created and owned by 1032 so a new named volume inherits that owner, `HEALTHCHECK`), `docker-compose.yml`, `.env.example`, `config/protect-visits.example.yaml`, and README deployment steps.
 
 Compose:
 - Services `worker`, `web`, `cloudflared` as in 2.1; `restart: unless-stopped`.
 - `worker` publishes `8080` bound to the PowerEdge's main LAN address (`LAN_IP=192.168.1.5` in `.env.example`), not `0.0.0.0` on all interfaces, so it is not exposed on the direct NAS link.
 - `web` publishes nothing; `cloudflared` reaches it on the compose network.
-- Volumes: the NAS to `/data` in both app containers, **PLACEHOLDER**: copy the mount pattern from Stefan's existing NAS compose snippet (7.2) once he provides it; until then a bind mount of `${NAS_PATH}` from `.env`; named volume `state` to `/state` in both; config directory read-only to `/config`.
+- Volumes: named volume `nasnfs` to `/data` in both app containers; named volume `state` to `/state` in both; config directory read-only to `/config`.
+- NAS volume, matching the pattern Stefan uses for his other containers:
+
+```yaml
+volumes:
+  nasnfs:
+    driver_opts:
+      type: "nfs"
+      o: "addr=${NAS_ADDR:-10.100.0.5},nfsvers=4"
+      device: ":${NAS_EXPORT_PATH:-/volume1/docker/protect-visits}"
+  state: {}
+```
+
+- Both app services run with `user: "1032:1032"` so files on the NAS get the same owner as Stefan's other containers.
+- The export path is a `.env` value; the default `/volume1/docker/protect-visits` is to be confirmed by Stefan, and the folder must exist on the NAS before first start.
 - `TZ` from `.env`.
 
 README steps (each a short numbered list):
 1. Create the local Protect user and role (3.1).
 2. Create the Alarm Manager alarm: trigger on vehicle detections on the five cameras and person detections on the five cameras (the worker decides which people open a visit), action Custom Webhook, POST, URL `http://192.168.1.5:8080/hooks/protect/<secret>`.
-3. Give the containers NAS access as in Stefan's existing NAS compose snippet (placeholder until provided, see 7.2).
+3. Create the folder `/volume1/docker/protect-visits` on the NAS (or set `NAS_EXPORT_PATH` to another folder) with the same NFS permissions as the other Docker folders; compose mounts it over NFSv4 from 10.100.0.5.
 4. Generate VAPID keys with `docker compose run --rm worker protect-visits vapid-keys`.
 5. Create the Cloudflare Tunnel and the public hostname `cameras.windsor.rusek.org` pointing to `http://web:8000`; put the tunnel token in `.env`.
 6. Create the Cloudflare Access application for that hostname, allow Stefan's and his wife's identities, set a long session duration (for example 1 month) so notification taps don't hit a login page often, and copy the application audience tag into `.env`.
@@ -598,7 +612,7 @@ Acceptance:
 | --- | --- | --- |
 | 1 | Protect local user role | Start with View Only; raise it only if export is refused (3.1) |
 | 2 | License plates | All cameras can read plates, by direction: gate outgoing, driveway incoming, circle unknown, garage outgoing, porch unknown; not every angle works. Recorded per read with camera, time and direction hint; no filtering |
-| 3 | NAS access | Use Stefan's existing NAS compose snippet (7.2) |
+| 3 | NAS access | Docker NFS volume, NFSv4 from 10.100.0.5, export path set in `.env`, files as UID/GID 1032 |
 | 4 | Person with no vehicle | A person at the gate starts a visit; elsewhere a person only extends one (`person_starts_visit` per camera) |
 | 5 | Hostname | `cameras.windsor.rusek.org`; Access team domain set at deploy |
 | 6 | Time zone | America/New_York |
@@ -607,5 +621,5 @@ Acceptance:
 
 ### 7.2 Still needed before deploy (not before building)
 
-- Stefan's NAS compose snippet, so C11's `/data` mount matches how his other containers reach the NAS.
+- Confirm the NAS export path (default `/volume1/docker/protect-visits`) and create that folder.
 - Cloudflare Access team domain and application audience tag, entered in `.env` at deploy.
