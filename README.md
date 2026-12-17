@@ -40,6 +40,23 @@ The Web Push (VAPID) keys need no setup: when `PV_VAPID_PUBLIC_KEY` and `PV_VAPI
 
 The exit status is 0 when every step passed. If the export step is refused, raise the Protect user's role one step and run it again.
 
+To see exactly what Protect recorded in a window (for example while a truck was parked), add `--events` with a time window instead. It logs in the same way and lists Protect's raw smart detect events of every kind it records there: zone, line and loitering zone, with no filter on what was detected. Add `--motion` to list motion events too. Nothing is fed to the grouper, and nothing in Protect changes.
+
+```sh
+protect-visits check-protect --events --from "2026-12-17 13:00" --to "2026-12-17 13:30" --camera circle
+```
+
+`--from` and `--to` are local wall-clock time (`PV_TIMEZONE`), seconds optional, at most 6 hours apart, as for replay. `--camera` takes a key from `PV_CAMERAS` and is repeatable; without it every camera is listed, and events on Protect cameras that are not in `PV_CAMERAS` show their Protect name followed by "(not configured)". The output starts with the window and time zone, then has one line per event in start order (local start, local end or `ongoing`, duration in seconds or `-`, camera, type `zone`/`line`/`loiter`/`motion`, the smart detect types or `-`, and the event id), then a count per type:
+
+```text
+Protect events from 2026-12-17 13:00:00 to 2026-12-17 13:30:00 (America/New_York), cameras: circle, types: zone, line, loiter
+2026-12-17 13:01:00  2026-12-17 13:01:42     42.5  circle  zone    vehicle  6763b2a10000000000000e11
+2026-12-17 13:03:00  ongoing                    -  circle  loiter  vehicle  6763b2a10000000000000e12
+2 event(s): zone 1, line 0, loiter 1
+```
+
+The exit status is 0 when the listing worked (also when it found no events), 1 when login or the listing failed (the message says which), and 2 for bad arguments. `--from`, `--to`, `--camera` and `--motion` only work together with `--events`.
+
 ## Test with a past visit
 
 To try the whole pipeline on a visit Protect already recorded (yesterday's delivery, say) instead of waiting for a car, replay its time window from the website:

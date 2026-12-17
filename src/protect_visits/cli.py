@@ -14,6 +14,12 @@ exits with status 2 and says the part is not built yet.
 ``replay`` (C12) asks the worker running in the same container to replay a past
 window: it posts to ``http://127.0.0.1:<webhook port>/admin/replay/<secret>``
 and prints the answer. Exit codes: 0 done, 1 refused or failed, 2 bad arguments.
+
+``check-protect --events --from TIME --to TIME [--camera KEY ...] [--motion]``
+(C12c) lists Protect's raw events for a window instead of running the check
+(``protect_visits.protect.events_list``). Exit codes: 0 done, 1 login or listing
+failed, 2 bad arguments. ``--from``, ``--to``, ``--camera`` and ``--motion``
+without ``--events`` are a usage error (2).
 """
 
 from __future__ import annotations
@@ -92,7 +98,45 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser(
         "vapid-keys", help="print a new VAPID key pair (optional; generated automatically)"
     )
-    sub.add_parser("check-protect", help="check the Protect connection, cameras and export")
+    check = sub.add_parser(
+        "check-protect",
+        help="check the Protect connection, cameras and export",
+        description=(
+            "Check the Protect connection, cameras and export. With --events, instead list "
+            "Protect's raw events (smart detect zone, line and loiter, plus motion with "
+            "--motion) for a window; times are local wall-clock in PV_TIMEZONE, at most "
+            "6 hours. Changes nothing in Protect."
+        ),
+    )
+    check.add_argument(
+        "--events",
+        action="store_true",
+        help="list Protect's raw events for a window instead of running the check",
+    )
+    check.add_argument(
+        "--from",
+        dest="start",
+        default=None,
+        metavar="TIME",
+        help='with --events: start of the window, e.g. "2026-12-17 13:00"',
+    )
+    check.add_argument(
+        "--to",
+        dest="end",
+        default=None,
+        metavar="TIME",
+        help='with --events: end of the window, e.g. "2026-12-17 13:30"',
+    )
+    check.add_argument(
+        "--camera",
+        dest="cameras",
+        action="append",
+        metavar="KEY",
+        help="with --events: a camera key from PV_CAMERAS (repeatable; default: every camera)",
+    )
+    check.add_argument(
+        "--motion", action="store_true", help="with --events: list motion events too"
+    )
     replay = sub.add_parser(
         "replay",
         help="replay a past window through the running worker (for testing)",
@@ -257,9 +301,51 @@ def _cmd_replay(config: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def _check_events_error(message: str) -> int:
+    print(f"protect-visits check-protect: {message}", file=sys.stderr)
+    return EXIT_BAD_ARGS
+
+
+def _cmd_check_events(config: Config, args: argparse.Namespace) -> int:
+    """``check-protect --events``: list Protect's raw events for a window (C12c)."""
+    from .replay import ReplayInputError, check_cameras, parse_window
+
+    missing = [name for name, value in (("--from", args.start), ("--to", args.end)) if not value]
+    if missing:
+        return _check_events_error(f"--events needs {' and '.join(missing)}")
+    try:
+        start, end = parse_window(args.start, args.end, config.render.tz)
+        cameras = check_cameras(args.cameras, [c.key for c in config.cameras_by_order])
+    except ReplayInputError as exc:
+        return _check_events_error(str(exc))
+
+    from .protect import events_list
+
+    return events_list.run(config, start, end, cameras, motion=bool(args.motion))
+
+
+def _event_options_without_events(args: argparse.Namespace) -> list[str]:
+    """The ``--events`` options given to ``check-protect`` without ``--events``."""
+    if args.command != "check-protect" or args.events:
+        return []
+    given = [
+        ("--from", args.start is not None),
+        ("--to", args.end is not None),
+        ("--camera", args.cameras is not None),
+        ("--motion", bool(args.motion)),
+    ]
+    return [name for name, present in given if present]
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
     command: str = args.command
+
+    stray = _event_options_without_events(args)
+    if stray:
+        # argparse prints the usage and the message and exits with status 2.
+        parser.error(f"check-protect: {', '.join(stray)} only work with --events")
 
     if command == "vapid-keys":
         return _cmd_vapid_keys()
@@ -281,6 +367,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cmd_reindex(config)
     if command == "replay":
         return _cmd_replay(config, args)
+    if command == "check-protect" and args.events:
+        return _cmd_check_events(config, args)
 
     try:
         runner = _load_runner(command)

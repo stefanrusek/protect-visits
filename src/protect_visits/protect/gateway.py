@@ -8,7 +8,8 @@ It logs in to the UNVR's private API as a local Protect user through
 - ``api_request_obj("events/<id>")``: one raw event (the same request as
   ``ProtectApiClient.get_event``, without converting it to a model, so field
   paths that uiprotect does not model survive).
-- ``get_events_raw(start=, end=, types=[smart detect types])``: recent events.
+- ``get_events_raw(start=, end=, types=[...])``: events in a window (smart detect
+  zone and line for the worker; any given types for ``check-protect --events``).
 - ``get_camera_video(camera_id, start, end, output_file=...)``: ``video/export``.
 
 A request that fails with 401/403 (``NotAuthorized``) logs in again and is
@@ -22,7 +23,7 @@ import asyncio
 import contextlib
 import logging
 import os
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol, TypeVar, cast
@@ -250,6 +251,32 @@ class UiprotectGateway:
                 limit=limit,
                 types=list(SMART_DETECT_TYPES),
                 smart_detect_types=smart_detect_types,
+                sorting=sorting,
+            ),
+            "listing Protect events",
+        )
+
+    async def list_events_raw_of_types(
+        self,
+        start: datetime,
+        end: datetime,
+        types: Sequence[EventType],
+        *,
+        limit: int | None = None,
+        sorting: Literal["asc", "desc"] = "asc",
+    ) -> list[dict[str, Any]]:
+        """Raw events of the given Protect event ``types`` between ``start`` and ``end``.
+
+        Unlike :meth:`list_events_raw`, the caller picks the event types (for example
+        ``EventType.SMART_DETECT_LOITER`` or ``EventType.MOTION``), and there is no
+        smart-detect-type filter. Used by ``check-protect --events`` (spec C12c).
+        """
+        return await self._request(
+            lambda: self._client.get_events_raw(
+                start=start,
+                end=end,
+                limit=limit,
+                types=list(types),
                 sorting=sorting,
             ),
             "listing Protect events",
