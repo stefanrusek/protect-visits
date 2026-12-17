@@ -1,4 +1,4 @@
-// Entry point: a small client-side router over the four pages, and the service
+// Entry point: a small client-side router over the pages, and the service
 // worker registration. Pages export render(main, context) and may return a cleanup
 // function, called before the next page renders.
 
@@ -7,6 +7,7 @@ import { isVisitId } from "./format.js";
 import * as visitsPage from "./pages/visits.js";
 import * as visitPage from "./pages/visit.js";
 import * as platesPage from "./pages/plates.js";
+import * as replayPage from "./pages/replay.js";
 import * as settingsPage from "./pages/settings.js";
 
 const TITLE = "Protect Visits";
@@ -16,6 +17,7 @@ function match(pathname) {
   const visit = /^\/visits\/([^/]+)\/?$/.exec(pathname);
   if (visit && isVisitId(visit[1])) return { page: visitPage, nav: "visits", params: { id: visit[1] } };
   if (pathname === "/plates" || pathname === "/stats") return { page: platesPage, nav: "plates", params: {} };
+  if (pathname === "/replay") return { page: replayPage, nav: "replay", params: {} };
   if (pathname === "/settings") return { page: settingsPage, nav: "settings", params: {} };
   return null;
 }

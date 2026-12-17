@@ -217,6 +217,7 @@ webhook:
 web:
   listen: 0.0.0.0:8000
   public_base_url: https://cameras.windsor.rusek.org
+  worker_url: http://worker:8080   # where the web app reaches the worker (replay from the web app, C12b)
   access:
     enforce_jwt: true              # verify Cf-Access-Jwt-Assertion on every request
     team_domain: ${PV_CF_ACCESS_TEAM_DOMAIN}    # e.g. <team>.cloudflareaccess.com, filled in at deploy
@@ -270,6 +271,7 @@ App settings (read by `worker` and `web` in environment mode). "Required" means 
 | `PV_TIMEZONE` | `America/New_York` | render.timezone (also the containers' `TZ`) |
 | `PV_WEBHOOK_SECRET` | required, at least 32 characters | webhook.secret |
 | `PV_PUBLIC_BASE_URL` | `https://cameras.windsor.rusek.org` | web.public_base_url |
+| `PV_WORKER_URL` | `http://worker:8080` | web.worker_url (where the web app reaches the worker's replay endpoint, C12b; `http://` or `https://`) |
 | `PV_CF_ACCESS_ENFORCE` | `true` | web.access.enforce_jwt |
 | `PV_CF_ACCESS_TEAM_DOMAIN` | required when enforcing | web.access.team_domain, e.g. `<team>.cloudflareaccess.com` |
 | `PV_CF_ACCESS_AUD` | required when enforcing | web.access.audience (the Access application's AUD tag) |
@@ -603,6 +605,8 @@ Endpoints:
 | DELETE | `/api/push/subscriptions` | remove by endpoint |
 | GET | `/api/push/vapid-public-key` | public key for the browser |
 | POST | `/api/push/test` | send a test notification to the calling subscription |
+| GET | `/api/replay` | the Replay form's data: `timezone`, `max_hours`, cameras (key, name) in grid order (C12b) |
+| POST | `/api/replay` | replay a past window through the worker (C12b) |
 | GET | `/media/{id}/{grid.mp4,sequence.mp4,poster.jpg}` | file streaming with HTTP Range support |
 | GET | `/healthz` | liveness (exempt from JWT check, only reachable inside the compose network) |
 
@@ -628,6 +632,7 @@ Pages:
 - **Visits** (`/`): newest-first list of cards with poster, local date and time, duration, camera chips, plate chips, and state for anything not ready. Infinite scroll via `before=`. Filters: camera, has plate.
 - **Visit** (`/visits/<id>`): video player with a Grid / Sequence toggle (Grid default), remembering the last choice in `localStorage`; detection timeline (one row per camera, bars for detections, a marker for each plate read); plate list with camera, direction hint, time and confidence; Delete button with a confirm dialog, then back to the list.
 - **Plates** (`/plates`): the stats from `/api/stats/plates`.
+- **Replay** (`/replay`): replay a past window through the worker (C12b).
 - **Settings** (`/settings`): enable or disable notifications on this device (requests permission, subscribes with the VAPID key, posts the subscription), send a test notification, and show whether this device is subscribed.
 
 PWA:
@@ -726,11 +731,11 @@ Acceptance:
 
 Stefan expects to start a replay from the website, not only from a console. The CLI stays.
 
-- Page `/replay`, a fifth entry in the nav ("Replay"), behind the same Access check as everything else.
-- Form: From and To as `datetime-local` inputs, read as local time in `PV_TIMEZONE` (the page sends the wall-clock strings and the server converts them, using the same parser and limits as the CLI); one checkbox per configured camera (display name), all ticked by default; buttons "Preview" (dry run) and "Replay".
+- Page `/replay`, a new entry in the nav ("Replay", between Plates and Settings), behind the same Access check as everything else.
+- Form: From and To as `datetime-local` inputs, read as local time in `PV_TIMEZONE` (the page sends the wall-clock strings and the server converts them, using the same parser and limits as the CLI); one checkbox per configured camera (display name), all ticked by default; buttons "Preview" (dry run) and "Replay". The page gets the time zone and the cameras from `GET /api/replay` (`{"timezone", "max_hours", "cameras": [{"key", "name"}]}`, read-only), starts with the last hour, and shows every time on the page in `PV_TIMEZONE`. With every camera ticked it sends `"cameras": null`.
 - Preview shows the detections it would feed (local time, camera name, types) and how many are already known. Replay shows the same, then waits for the result: it polls `GET /api/visits` every 5 s for up to 5 minutes and lists, as links with their state, the replayed visits whose start lies in the window. If none appears it says so plainly (for example nothing new was fed). Errors are shown in words: a live visit is open (try again in a minute), window too long, To not after From, worker unreachable, Protect failed.
-- API: `POST /api/replay` with JSON `{"from": "YYYY-MM-DDTHH:MM[:SS]", "to": ..., "cameras": [keys] or null, "dry_run": bool}` (local times). It validates as the CLI does (400 with a message), then forwards to the worker's `POST {PV_WORKER_URL}/admin/replay/{PV_WEBHOOK_SECRET}` with the UTC body and relays the answer; the worker's 400/409/502 come back with the worker's message; an unreachable or timed-out worker (60 s) is 502 "worker unreachable". The secret never reaches the browser or the logs.
-- New setting `PV_WORKER_URL`, default `http://worker:8080` (the compose service name on the stack's internal network), used only by the web container. Nothing new is published on the host.
+- API: `POST /api/replay` with JSON `{"from": "YYYY-MM-DDTHH:MM[:SS]", "to": ..., "cameras": [keys] or null, "dry_run": bool}` (local times). It validates as the CLI does (400 with a message), then forwards to the worker's `POST {PV_WORKER_URL}/admin/replay/{PV_WEBHOOK_SECRET}` with the UTC body and relays the answer, adding `"window": {"from", "to"}` in UTC so the page can find the replayed visits; the worker's 400/409/502 come back with the worker's message; an unreachable or timed-out worker (60 s) is 502 "worker unreachable"; any other worker answer (a 404 for a secret the worker does not share, 503, or an unreadable answer) is 502 with a plain reason. The secret never reaches the browser or the logs (httpx's request log is kept at WARNING, as in the CLI).
+- New setting `PV_WORKER_URL` (`web.worker_url` in file mode), default `http://worker:8080` (the compose service name on the stack's internal network), an `http://` or `https://` URL, used only by the web container (compose still passes it to both app services, as it does every app setting). Nothing new is published on the host.
 
 Acceptance:
 1. API tests with a stub worker: dry run and real run relay the worker's answer; 400 for each bad input before any call; 409 and 502 relayed with their message; unreachable worker gives 502; the forwarded URL carries the secret and the response and logs do not.

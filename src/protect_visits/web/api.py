@@ -66,6 +66,8 @@ __all__ = [
     "MAX_PUSH_BODY_BYTES",
     "MEDIA_CACHE_CONTROL",
     "MEDIA_FILES",
+    "NO_STORE",
+    "read_json_body",
     "router",
     "safe_visit_dir",
 ]
@@ -381,7 +383,8 @@ def stats_plates(ctx: Ctx, days: Annotated[int, Query(ge=1, le=3650)] = 30) -> J
 # -- push ----------------------------------------------------------------------------
 
 
-async def _read_json_body(request: Request) -> dict[str, Any]:
+async def read_json_body(request: Request) -> dict[str, Any]:
+    """The request's JSON object body (at most :data:`MAX_PUSH_BODY_BYTES`), else 400/413."""
     length = request.headers.get("content-length")
     if length is not None and (not length.isdigit() or int(length) > MAX_PUSH_BODY_BYTES):
         raise HTTPException(status_code=413, detail="request body too large")
@@ -439,7 +442,7 @@ def _b64url_key(value: Any, name: str, length: int) -> str:
 
 @router.post("/api/push/subscriptions")
 async def add_subscription(request: Request, ctx: Ctx) -> JSONResponse:
-    data = await _read_json_body(request)
+    data = await read_json_body(request)
     endpoint = _valid_endpoint(data.get("endpoint"))
     keys = data.get("keys")
     if not isinstance(keys, dict):
@@ -459,7 +462,7 @@ async def add_subscription(request: Request, ctx: Ctx) -> JSONResponse:
 
 @router.delete("/api/push/subscriptions")
 async def remove_subscription(request: Request, ctx: Ctx) -> JSONResponse:
-    data = await _read_json_body(request)
+    data = await read_json_body(request)
     endpoint = data.get("endpoint")
     if not isinstance(endpoint, str) or not endpoint or len(endpoint) > MAX_ENDPOINT_LENGTH:
         raise HTTPException(status_code=400, detail="'endpoint' is required")
@@ -479,7 +482,7 @@ def vapid_public_key(ctx: Ctx) -> JSONResponse:
 
 @router.post("/api/push/test")
 async def push_test(request: Request, ctx: Ctx) -> JSONResponse:
-    data = await _read_json_body(request)
+    data = await read_json_body(request)
     endpoint = data.get("endpoint")
     if not isinstance(endpoint, str) or not endpoint or len(endpoint) > MAX_ENDPOINT_LENGTH:
         raise HTTPException(status_code=400, detail="'endpoint' is required")

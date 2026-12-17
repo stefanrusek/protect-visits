@@ -18,7 +18,7 @@ At creation it migrates the catalog and resolves the VAPID keys once
 
 Static files (all behind the Access check):
 
-- ``/``, ``/visits/{id}``, ``/plates``, ``/stats`` and ``/settings`` return
+- ``/``, ``/visits/{id}``, ``/plates``, ``/stats``, ``/replay`` and ``/settings`` return
   ``index.html`` (``Cache-Control: no-cache``) for the single-page app;
 - ``/sw.js`` is served with ``Service-Worker-Allowed: /`` and
   ``Cache-Control: no-cache``;
@@ -29,7 +29,9 @@ Static files (all behind the Access check):
 
 Injectable for tests: ``jwks_fetcher`` (the Access JWKS transport),
 ``push_sender`` (Web Push HTTP layer), ``clock`` (aware UTC now, used for JWT
-times and the stats period), ``vapid_keys`` and ``static_dir``.
+times and the stats period), ``vapid_keys``, ``static_dir`` and
+``worker_transport`` (the ``httpx`` transport the replay API (C12b) uses to
+reach the worker at ``web.worker_url``).
 """
 
 from __future__ import annotations
@@ -43,6 +45,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Final
 
+import httpx
 import uvicorn
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -53,7 +56,7 @@ from ..config import Config
 from ..push import DEFAULT_SENDER, PushSender
 from ..timeutil import utc_now
 from ..vapid import VapidKeys, resolve_vapid_keys
-from . import api
+from . import api, replay_api
 from .access import AccessMiddleware, AccessVerifier, JwksFetcher, fetch_jwks
 from .context import WebContext, get_context
 from .files import SecurityHeadersMiddleware, file_response
@@ -73,7 +76,7 @@ log = logging.getLogger(__name__)
 BUILD_COMMIT_ENV: Final = "PV_BUILD_COMMIT"
 STATIC_DIR: Final = Path(__file__).resolve().parent / "static"
 STATIC_CACHE_CONTROL: Final = "no-cache"
-SPA_ROUTES: Final = ("/", "/plates", "/stats", "/settings")
+SPA_ROUTES: Final = ("/", "/plates", "/stats", "/replay", "/settings")
 
 _CONTENT_TYPES: Final = {
     ".html": "text/html; charset=utf-8",
@@ -171,6 +174,7 @@ def create_app(
     clock: Callable[[], datetime] = utc_now,
     vapid_keys: VapidKeys | None = None,
     static_dir: Path | None = None,
+    worker_transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
     """Build the web app (see module docstring). Migrates the catalog and resolves keys."""
     conn = db.open_db(config.paths.state_db)
@@ -182,6 +186,7 @@ def create_app(
         push_sender=push_sender,
         clock=clock,
         static_dir=static_dir if static_dir is not None else STATIC_DIR,
+        worker_transport=worker_transport,
     )
     build_commit = os.environ.get(BUILD_COMMIT_ENV) or None
 
@@ -213,6 +218,7 @@ def create_app(
         return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
     app.include_router(api.router)
+    app.include_router(replay_api.router)
     app.include_router(_static_router())  # last: it has the catch-all asset route
 
     access = config.web.access

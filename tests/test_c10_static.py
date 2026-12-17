@@ -42,7 +42,7 @@ EXPECTED_TYPES = {
 TEXT_SUFFIXES = {".html", ".js", ".css", ".webmanifest", ".svg", ".json", ".txt"}
 # XML namespace names are identifiers, not fetched resources.
 ALLOWED_URLS = {"http://www.w3.org/2000/svg"}
-SPA_PATHS = ("/", "/visits/01JFAKEVISITID0000000000", "/plates", "/stats", "/settings")
+SPA_PATHS = ("/", "/visits/01JFAKEVISITID0000000000", "/plates", "/stats", "/replay", "/settings")
 
 
 def static_files() -> list[Path]:
@@ -75,6 +75,7 @@ def test_static_tree_has_the_expected_files() -> None:
         "js/pages/visit.js",
         "js/pages/plates.js",
         "js/pages/settings.js",
+        "js/pages/replay.js",
         "icons/icon-192.png",
         "icons/icon-512.png",
         "icons/icon-maskable-512.png",
@@ -304,6 +305,11 @@ assert.equal(f.formatDay("2026-12-17T03:00:00Z", tz), "Yesterday");  // 10 PM th
 assert.equal(f.formatDay("2026-12-14T15:00:00Z", tz), "Mon, Dec 14");
 assert.equal(f.formatDay("2025-12-14T15:00:00Z", tz), "Sun, Dec 14, 2025");
 assert.equal(f.formatWhen("2026-12-17T19:14:03Z", tz), "Today, 2:14 PM");
+// datetime-local values for the replay form, as wall-clock time in a given zone
+const ny = "America/New_York";
+assert.equal(f.toLocalInput(Date.UTC(2026, 11, 16, 19, 5, 59), ny), "2026-12-16T14:05");
+assert.equal(f.toLocalInput(Date.UTC(2026, 6, 4, 4, 0), ny), "2026-07-04T00:00");
+assert.equal(f.toLocalInput(Date.UTC(2026, 11, 16, 23, 30), "Europe/Prague"), "2026-12-17T00:30");
 assert.equal(f.directionLabel("incoming"), "Incoming");
 assert.equal(f.directionLabel("unknown"), "Direction unknown");
 const key =
@@ -479,7 +485,9 @@ listeners.fetch(fetchEvent("/healthz"));
 listeners.fetch(fetchEvent("/js/app.js"));
 listeners.fetch(fetchEvent("/visits/01JFAKE", "navigate"));
 listeners.fetch(fetchEvent("/settings", "navigate"));
-assert.deepEqual(responded, ["/js/app.js", "/visits/01JFAKE", "/settings"]);
+listeners.fetch(fetchEvent("/replay", "navigate"));
+listeners.fetch(fetchEvent("/api/replay", "cors", "POST"));
+assert.deepEqual(responded, ["/js/app.js", "/visits/01JFAKE", "/settings", "/replay"]);
 console.log("sw ok");
 """
 

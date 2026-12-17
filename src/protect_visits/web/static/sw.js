@@ -8,7 +8,7 @@
  *   first so updates show at once; /api/ and /media/ are never touched.
  */
 
-const VERSION = "1";
+const VERSION = "2";
 const SHELL_CACHE = `pv-shell-v${VERSION}`;
 const SHELL = [
   "/",
@@ -21,13 +21,14 @@ const SHELL = [
   "/js/pages/visits.js",
   "/js/pages/visit.js",
   "/js/pages/plates.js",
+  "/js/pages/replay.js",
   "/js/pages/settings.js",
   "/manifest.webmanifest",
   "/icons/icon.svg",
   "/icons/icon-192.png",
 ];
 const SHELL_PATHS = new Set(SHELL);
-const SPA_PATH = /^\/(?:plates|stats|settings|visits\/[0-9A-Za-z]{1,64})?\/?$/;
+const SPA_PATH = /^\/(?:plates|stats|replay|settings|visits\/[0-9A-Za-z]{1,64})?\/?$/;
 const DEFAULT_TITLE = "Protect Visits";
 const ICON = "/icons/icon-192.png";
 

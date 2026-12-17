@@ -16,6 +16,10 @@ viewport, New York time and notifications allowed.
 - Acceptance 3: Lighthouse's PWA category no longer exists, so installability is
   checked with CDP ``Page.getInstallabilityErrors`` (no errors).
 - Acceptance 4: no horizontal scrolling on any page at 360 px.
+- C12b acceptance 2: on the Replay page, Preview then Replay against a stub
+  worker (an ``httpx.MockTransport`` given to ``create_app``) show the
+  detections, then a link to the replayed visit once the visits API returns it
+  (the stub stores that visit in the catalog a moment after the real run).
 
 Skipped, with the reason, when Playwright's Chromium is not installed
 (``python -m playwright install --with-deps chromium``).
@@ -23,6 +27,7 @@ Skipped, with the reason, when Playwright's Chromium is not installed
 
 from __future__ import annotations
 
+import json
 import re
 import socket
 import subprocess
@@ -31,9 +36,12 @@ import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from datetime import time as dt_time
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
 import uvicorn
 from playwright.sync_api import (
@@ -47,10 +55,12 @@ from playwright.sync_api import (
 )
 from playwright.sync_api import Error as PlaywrightError
 
-from c0_samples import make_visit
+from c0_samples import REQUIRED_ENV, make_visit
 from protect_visits.config import Config
 from protect_visits.models import Visit, VisitState
+from protect_visits.replay import format_local
 from protect_visits.testing import write_synthetic_clip_sync
+from protect_visits.timeutil import to_iso_z
 from protect_visits.web.app import create_app
 from test_c9_support import VAPID_KEYS, RecordingSender, open_config, seed_visit
 
@@ -119,6 +129,68 @@ def media(pw: Playwright, tmp_path_factory: pytest.TempPathFactory) -> Media:
 # -- seeded site -----------------------------------------------------------------------
 
 
+# C12b: the window the replay test types (New York wall-clock, two days back so no seeded
+# visit is near it) and the replayed visit the stub worker makes in it.
+_NEW_YORK = ZoneInfo("America/New_York")
+_REPLAY_DAY = (datetime.now(UTC) - timedelta(days=2)).astimezone(_NEW_YORK).date()
+_REPLAY_START = datetime.combine(_REPLAY_DAY, dt_time(14, 0), tzinfo=_NEW_YORK)
+REPLAY_FROM = _REPLAY_START.strftime("%Y-%m-%dT%H:%M")  # 2:00 PM
+REPLAY_TO = (_REPLAY_START + timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M")
+REPLAY_VISIT_START = (_REPLAY_START + timedelta(minutes=5)).astimezone(UTC)  # 2:05 PM
+
+
+@dataclass
+class ReplayStub:
+    """Stands in for the worker's ``POST /admin/replay/<secret>``.
+
+    A real (not dry) run stores a replayed visit with a start in the window, one
+    second later, as the worker would once the visit is rendered.
+    """
+
+    config: Config
+    poster: bytes
+    requests: list[httpx.Request] = field(default_factory=list)
+    replayed: Visit | None = None
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        body = json.loads(request.content)
+        detections = [
+            {
+                "camera_key": key,
+                "start": to_iso_z(REPLAY_VISIT_START + timedelta(seconds=offset)),
+                "local_start": format_local(
+                    REPLAY_VISIT_START + timedelta(seconds=offset), _NEW_YORK
+                ),
+                "types": types,
+                "event_id": f"r-{offset}",
+            }
+            for key, offset, types in (
+                ("gate", 0, ["vehicle", "licensePlate"]),
+                ("driveway", 6, ["vehicle"]),
+            )
+        ]
+        if not body["dry_run"] and self.replayed is None:
+            visit = make_visit(REPLAY_VISIT_START, event_prefix="r").model_copy(
+                update={"replayed": True}
+            )
+            self.replayed = visit
+            threading.Timer(
+                1.0,
+                seed_visit,
+                args=(self.config, visit),
+                kwargs={"files": {"poster.jpg": self.poster}},
+            ).start()
+        answer = {
+            "dry_run": body["dry_run"],
+            "fed": 0 if body["dry_run"] else len(detections),
+            "skipped": 1,
+            "timezone": "America/New_York",
+            "detections": detections,
+        }
+        return httpx.Response(200, json=answer)
+
+
 @dataclass
 class Site:
     base: str
@@ -129,6 +201,7 @@ class Site:
     capped: Visit  # a capped filler
     fillers: list[Visit] = field(default_factory=list)
     replayed: Visit | None = None  # a filler fed by ``protect-visits replay`` (C12)
+    worker: ReplayStub | None = None  # the stub worker behind ``POST /api/replay`` (C12b)
 
     def url(self, path: str) -> str:
         return self.base + path
@@ -170,7 +243,13 @@ def seed(config: Config, media: Media) -> Site:
 def site(pw: Playwright, media: Media, tmp_path: Path) -> Iterator[Site]:
     config = open_config(tmp_path)
     seeded = seed(config, media)
-    app = create_app(config, push_sender=RecordingSender(), vapid_keys=VAPID_KEYS)
+    seeded.worker = ReplayStub(config, media.poster)
+    app = create_app(
+        config,
+        push_sender=RecordingSender(),
+        vapid_keys=VAPID_KEYS,
+        worker_transport=httpx.MockTransport(seeded.worker.handler),
+    )
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind(("127.0.0.1", 0))
@@ -395,6 +474,71 @@ def test_plates_page_shows_fixture_numbers(site: Site, browser: Browser) -> None
     expect(repeat).to_contain_text("50%")
 
 
+# -- C12b acceptance 2: replay from the web app ------------------------------------------
+
+
+def test_replay_preview_then_replay_links_the_replayed_visit(site: Site, browser: Browser) -> None:
+    page = browser.page
+    stub = site.worker
+    assert stub is not None
+    secret = REQUIRED_ENV["PV_WEBHOOK_SECRET"]
+    page.goto(site.url("/"))
+    page.locator(".tabs a", has_text="Replay").click()
+    expect(page).to_have_url(site.url("/replay"))
+    expect(page.locator('.tabs a[aria-current="page"]')).to_have_text("Replay")
+    expect(page.locator("main")).to_contain_text("America/New_York")
+    boxes = page.locator("#replay-cameras input[type=checkbox]")
+    expect(boxes).to_have_count(5)
+    for i in range(5):
+        expect(boxes.nth(i)).to_be_checked()
+    expect(page.locator("#replay-from")).to_have_value(re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d$"))
+
+    page.locator("#replay-from").fill(REPLAY_FROM)
+    page.locator("#replay-to").fill(REPLAY_TO)
+    page.locator("#replay-camera-circle").uncheck()
+
+    # Preview: a dry run that lists the detections and feeds nothing.
+    page.locator("#replay-preview").click()
+    summary = page.locator("#replay-summary")
+    expect(summary).to_contain_text("would feed 2 detections")
+    expect(summary).to_contain_text("Nothing was fed")
+    detections = page.locator("#replay-detections li")
+    expect(detections).to_have_count(2)
+    expect(detections.nth(0)).to_contain_text(re.compile(r"2:05:00\sPM"))  # New York time
+    expect(detections.nth(0)).to_contain_text("Gate")
+    expect(detections.nth(0)).to_contain_text("Vehicle, License plate")
+    expect(detections.nth(1)).to_contain_text("Driveway")
+    expect(page.locator("#replay-visits")).to_have_count(0)
+    assert len(stub.requests) == 1
+    request = stub.requests[0]
+    assert str(request.url) == f"http://worker:8080/admin/replay/{secret}"
+    assert json.loads(request.content) == {
+        "from": to_iso_z(_REPLAY_START),
+        "to": to_iso_z(_REPLAY_START + timedelta(minutes=30)),
+        "cameras": ["gate", "driveway", "porch", "garage"],
+        "dry_run": True,
+    }
+    assert_no_horizontal_scroll(page, "replay preview")
+
+    # Replay: the answer, then a link to the replayed visit once it is listed.
+    page.locator("#replay-run").click()
+    expect(summary).to_contain_text("Fed 2 detections")
+    expect(page.locator("#replay-wait")).to_be_visible()
+    assert len(stub.requests) == 2
+    assert json.loads(stub.requests[1].content)["dry_run"] is False
+    assert stub.replayed is not None
+    link = page.locator("#replay-visits a")
+    expect(link).to_have_attribute("href", f"/visits/{stub.replayed.id}", timeout=TIMEOUT_MS)
+    expect(link).to_have_count(1)
+    expect(page.locator("#replay-visits")).to_contain_text("Ready")
+    assert secret not in page.content()
+    assert_no_horizontal_scroll(page, "replay result")
+
+    link.click()
+    expect(page).to_have_url(site.url(f"/visits/{stub.replayed.id}"))
+    expect(page.locator(".visit-head .badge-replay")).to_have_text("Replay")
+
+
 # -- acceptance 2 ----------------------------------------------------------------------
 
 PUSH_AND_READ = """async (payload) => {
@@ -541,6 +685,7 @@ def test_no_horizontal_scroll_at_360(site: Site, browser: Browser) -> None:
         "/visits/01JZZZZZZZZZZZZZZZZZZZZZZZ": "text=Visit not found",
         "/plates": "#stat-visits",
         "/settings": "#push-status",
+        "/replay": "#replay-run",
     }
     for path, ready in pages.items():
         page.goto(site.url(path))

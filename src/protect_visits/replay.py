@@ -1,9 +1,12 @@
 """Replay a past window (spec C12): the pieces shared by the CLI and the worker.
 
-``protect-visits replay`` parses local wall-clock times (:func:`parse_local_time`),
-checks the window (:data:`MAX_WINDOW`) and posts a :class:`ReplayRequest` to the
-running worker's ``POST /admin/replay/<secret>`` (C2's app), which answers with
-:func:`replay_answer`. Kept free of FastAPI and uvicorn so the CLI stays light.
+``protect-visits replay`` and the web app's ``POST /api/replay`` (C12b) parse
+local wall-clock times and check the window (:func:`parse_window`, using
+:func:`parse_local_time` and :data:`MAX_WINDOW`) and the camera keys
+(:func:`check_cameras`), then post a :class:`ReplayRequest` body
+(:func:`replay_body`) to the running worker's ``POST /admin/replay/<secret>``
+(C2's app), which answers with :func:`replay_answer`. Kept free of FastAPI and
+uvicorn so the CLI stays light.
 """
 
 from __future__ import annotations
@@ -21,10 +24,14 @@ __all__ = [
     "BUSY_DETAIL",
     "MAX_WINDOW",
     "REPLAY_PATH",
+    "ReplayInputError",
     "ReplayRequest",
+    "check_cameras",
     "format_local",
     "parse_local_time",
+    "parse_window",
     "replay_answer",
+    "replay_body",
 ]
 
 REPLAY_PATH = "/admin/replay/{secret}"
@@ -66,6 +73,66 @@ def parse_local_time(text: str, tz: ZoneInfo) -> datetime:
             continue
         return naive.replace(tzinfo=tz).astimezone(UTC)
     raise ValueError(f"{text!r} is not a time like 2026-12-16 14:05 (seconds optional)")
+
+
+class ReplayInputError(ValueError):
+    """A replay request that is refused before anything is sent (the message says why)."""
+
+
+def parse_window(
+    start_text: str, end_text: str, tz: ZoneInfo, *, labels: tuple[str, str] = ("--from", "--to")
+) -> tuple[datetime, datetime]:
+    """Both ends of a replay window as UTC, checked: ``to`` after ``from``, at most
+    :data:`MAX_WINDOW` long.
+
+    ``labels`` name the two inputs in messages (the CLI's options, or the web form's
+    fields). Raises :class:`ReplayInputError`.
+    """
+    start_label, end_label = labels
+    try:
+        start = parse_local_time(start_text, tz)
+    except ValueError as exc:
+        raise ReplayInputError(f"{start_label}: {exc}") from None
+    try:
+        end = parse_local_time(end_text, tz)
+    except ValueError as exc:
+        raise ReplayInputError(f"{end_label}: {exc}") from None
+    if end <= start:
+        raise ReplayInputError(f"{end_label} must be after {start_label}")
+    if end - start > MAX_WINDOW:
+        hours = MAX_WINDOW.total_seconds() / 3600
+        raise ReplayInputError(f"the window is longer than {hours:g} hours; replay a shorter one")
+    return start, end
+
+
+def check_cameras(requested: Sequence[str] | None, known: Sequence[str]) -> list[str] | None:
+    """The chosen camera keys without repeats, or ``None`` (every camera) when ``None``.
+
+    ``known`` are the configured keys. Raises :class:`ReplayInputError` for an empty
+    choice or an unknown key.
+    """
+    if requested is None:
+        return None
+    if not requested:
+        raise ReplayInputError("no camera chosen; pick at least one")
+    unknown = [k for k in requested if k not in known]
+    if unknown:
+        raise ReplayInputError(
+            f"unknown camera key(s): {', '.join(unknown)} (configured: {', '.join(known)})"
+        )
+    return list(dict.fromkeys(requested))
+
+
+def replay_body(
+    start: datetime, end: datetime, cameras: Sequence[str] | None, *, dry_run: bool
+) -> dict[str, object]:
+    """The JSON body of ``POST /admin/replay/<secret>`` (a :class:`ReplayRequest`)."""
+    return {
+        "from": to_iso_z(start),
+        "to": to_iso_z(end),
+        "cameras": None if cameras is None else list(cameras),
+        "dry_run": dry_run,
+    }
 
 
 def format_local(dt: datetime, tz: ZoneInfo) -> str:

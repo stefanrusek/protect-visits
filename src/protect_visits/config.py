@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, Self
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
@@ -54,6 +55,7 @@ __all__ = [
     "CONFIG_PATH_ENV",
     "DEFAULT_CAMERAS",
     "DEFAULT_CONFIG_PATH",
+    "DEFAULT_WORKER_URL",
     "LOG_LEVELS",
     "AccessConfig",
     "CameraConfig",
@@ -91,6 +93,9 @@ DEFAULT_CAMERAS = (
     "driveway:Driveway:incoming,circle:Circle Drive,porch:Front Door,"
     "garage:Garage Back:outgoing"
 )
+
+# The worker as the web container reaches it (compose service name, spec C12b).
+DEFAULT_WORKER_URL = "http://worker:8080"
 
 NonEmptyStr = Annotated[str, Field(min_length=1)]
 
@@ -249,6 +254,9 @@ class AccessConfig(_Strict):
 class WebConfig(_Strict):
     listen: NonEmptyStr = "0.0.0.0:8000"
     public_base_url: NonEmptyStr
+    # Where the web app reaches the worker's webhook app for C12b's replay
+    # (the compose service name on the stack's internal network).
+    worker_url: NonEmptyStr = DEFAULT_WORKER_URL
     access: AccessConfig
 
     @field_validator("listen")
@@ -263,6 +271,25 @@ class WebConfig(_Strict):
         if not value.startswith(("https://", "http://")):
             raise ValueError("must start with https:// or http://")
         return value.rstrip("/")
+
+    @field_validator("worker_url")
+    @classmethod
+    def _valid_worker_url(cls, value: str) -> str:
+        value = value.rstrip("/")
+        try:
+            parts = urlsplit(value)
+            _ = parts.port  # raises ValueError on a bad port
+        except ValueError:
+            raise ValueError("must be an http:// or https:// URL") from None
+        if (
+            parts.scheme not in ("http", "https")
+            or not parts.hostname
+            or parts.query
+            or parts.fragment
+            or any(ch.isspace() for ch in value)
+        ):
+            raise ValueError("must be an http:// or https:// URL such as http://worker:8080")
+        return value
 
     @property
     def listen_host(self) -> str:
@@ -664,6 +691,7 @@ _ENV_VARS: tuple[_EnvVar, ...] = (
         _parse_str,
         "https://cameras.windsor.rusek.org",
     ),
+    _EnvVar("PV_WORKER_URL", ("web.worker_url",), _parse_str, DEFAULT_WORKER_URL),
     _EnvVar("PV_CF_ACCESS_ENFORCE", ("web.access.enforce_jwt",), _parse_bool, "true"),
     _EnvVar("PV_CF_ACCESS_TEAM_DOMAIN", ("web.access.team_domain",), _parse_str, None),
     _EnvVar("PV_CF_ACCESS_AUD", ("web.access.audience",), _parse_str, None),

@@ -42,13 +42,22 @@ The exit status is 0 when every step passed. If the export step is refused, rais
 
 ## Test with a past visit
 
-To try the whole pipeline on a visit Protect already recorded (yesterday's delivery, say) instead of waiting for a car, replay its time window. In Portainer, open Containers, the stack's `worker` container, Console, connect with `/bin/sh`, and run:
+To try the whole pipeline on a visit Protect already recorded (yesterday's delivery, say) instead of waiting for a car, replay its time window from the website:
+
+1. Open the site and tap **Replay** in the top bar.
+2. Pick the window: **From** and **To** are local time (`PV_TIMEZONE`), at most 6 hours apart. Untick any camera to leave it out.
+3. Tap **Preview**. It lists the detections the replay would feed and how many are already known; nothing is fed.
+4. Tap **Replay**. The running worker feeds Protect's detections from that window to the grouper, and the visit then closes, exports, renders and notifies as usual, marked "Replay" in the list and in the notification title. The page waits for it (up to 5 minutes) and links to the replayed visit once it is ready.
+
+A replay is refused while a live visit is open; try again a minute later. Running the same replay twice is harmless: the second run finds nothing new.
+
+Alternatively, from a console: in Portainer, open Containers, the stack's `worker` container, Console, connect with `/bin/sh`, and run:
 
 ```sh
 protect-visits replay --from "2026-12-16 14:05" --to "2026-12-16 14:20"
 ```
 
-Times are local (`PV_TIMEZONE`), seconds are optional, and the window is at most 6 hours; add `--camera gate` (repeatable) to limit the cameras. The running worker feeds Protect's detections from that window to the grouper, and the visit then closes, exports, renders and notifies as usual, marked "Replay" in the list and in the notification title. It is refused while a live visit is open; try again a minute later. `--dry-run` only lists the detections it would feed, and running the same replay twice is harmless: the second run finds nothing new.
+Seconds are optional; add `--camera gate` (repeatable) to limit the cameras, and `--dry-run` to only list the detections it would feed.
 
 ## Environment variables
 
@@ -88,6 +97,7 @@ App settings (read by `worker` and `web`):
 | `PV_TIMEZONE` | `America/New_York` | Time zone of burned-in clocks and the website, and the containers' `TZ`. |
 | `PV_WEBHOOK_SECRET` | required | Secret in the webhook URL, at least 32 characters. |
 | `PV_PUBLIC_BASE_URL` | `https://cameras.windsor.rusek.org` | The site's public address, used in notification links. |
+| `PV_WORKER_URL` | `http://worker:8080` | Where the web app reaches the worker for the Replay page (the compose service name; nothing is published). |
 | `PV_CF_ACCESS_ENFORCE` | `true` | Verify the Cloudflare Access token on every request. |
 | `PV_CF_ACCESS_TEAM_DOMAIN` | required when enforcing | Access team domain, `<team>.cloudflareaccess.com`. |
 | `PV_CF_ACCESS_AUD` | required when enforcing | AUD tag of the Access application. |

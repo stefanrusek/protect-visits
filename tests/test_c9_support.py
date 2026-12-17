@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import httpx
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI
@@ -148,6 +149,7 @@ def build_client(
     sender: RecordingSender | None = None,
     static_dir: Path | None = None,
     vapid_keys: VapidKeys | None = VAPID_KEYS,
+    worker_transport: httpx.AsyncBaseTransport | None = None,
 ) -> tuple[FastAPI, TestClient]:
     app = create_app(
         config,
@@ -156,6 +158,7 @@ def build_client(
         clock=clock or FakeClock(),
         vapid_keys=vapid_keys,
         static_dir=static_dir,
+        worker_transport=worker_transport,
     )
     return app, TestClient(app, base_url="https://testserver")
 

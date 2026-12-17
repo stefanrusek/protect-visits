@@ -29,8 +29,6 @@ from typing import Any, cast
 from . import __version__
 from .config import CONFIG_PATH_ENV, DEFAULT_CONFIG_PATH, Config, ConfigError, load_config
 from .logging_setup import setup_logging
-from .replay import parse_local_time
-from .timeutil import to_iso_z
 
 __all__ = ["BUILD_COMMIT_ENV", "RUNNERS", "build_parser", "main", "version_text"]
 
@@ -195,40 +193,18 @@ def _replay_error(message: str) -> int:
 def _cmd_replay(config: Config, args: argparse.Namespace) -> int:
     import httpx
 
-    from .replay import MAX_WINDOW, format_local
+    from .replay import ReplayInputError, check_cameras, format_local, parse_window, replay_body
 
     tz = config.render.tz
     try:
-        start = parse_local_time(args.start, tz)
-    except ValueError as exc:
-        return _replay_error(f"--from: {exc}")
-    try:
-        end = parse_local_time(args.end, tz)
-    except ValueError as exc:
-        return _replay_error(f"--to: {exc}")
-    if end <= start:
-        return _replay_error("--to must be after --from")
-    if end - start > MAX_WINDOW:
-        hours = MAX_WINDOW.total_seconds() / 3600
-        return _replay_error(f"the window is longer than {hours:g} hours; replay a shorter one")
-    cameras: list[str] | None = None
-    if args.cameras:
-        known = [c.key for c in config.cameras_by_order]
-        unknown = [k for k in args.cameras if k not in known]
-        if unknown:
-            return _replay_error(
-                f"unknown camera key(s): {', '.join(unknown)} (configured: {', '.join(known)})"
-            )
-        cameras = list(dict.fromkeys(args.cameras))
+        start, end = parse_window(args.start, args.end, tz)
+        cameras = check_cameras(args.cameras or None, [c.key for c in config.cameras_by_order])
+    except ReplayInputError as exc:
+        return _replay_error(str(exc))
 
     # httpx logs each request URL at INFO, and the URL holds the secret.
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    body = {
-        "from": to_iso_z(start),
-        "to": to_iso_z(end),
-        "cameras": cameras,
-        "dry_run": bool(args.dry_run),
-    }
+    body = replay_body(start, end, cameras, dry_run=bool(args.dry_run))
     window = f"{format_local(start, tz)} to {format_local(end, tz)} ({tz.key})"
     print(f"Replaying {window}, cameras: {', '.join(cameras) if cameras else 'all'}")
     try:

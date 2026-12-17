@@ -101,6 +101,7 @@ def test_every_default_in_the_table() -> None:
     assert cfg.render.timezone == "America/New_York"  # PV_TIMEZONE
     # web and access
     assert cfg.web.public_base_url == "https://cameras.windsor.rusek.org"  # PV_PUBLIC_BASE_URL
+    assert cfg.web.worker_url == "http://worker:8080"  # PV_WORKER_URL
     assert cfg.web.access.enforce_jwt is True  # PV_CF_ACCESS_ENFORCE
     assert (  # PV_CF_ACCESS_JWKS_URL
         cfg.web.access.jwks_url == "https://test.cloudflareaccess.com/cdn-cgi/access/certs"
@@ -164,6 +165,8 @@ OVERRIDES: list[tuple[str, str, Getter, Any]] = [
     ("PV_PUBLIC_BASE_URL", "https://cams.example/",
      lambda c: (c.web.public_base_url, c.push.vapid_subject),
      ("https://cams.example", "https://cams.example")),
+    ("PV_WORKER_URL", "http://10.0.0.7:18080/", lambda c: c.web.worker_url,
+     "http://10.0.0.7:18080"),
     ("PV_CF_ACCESS_JWKS_URL", "https://keys.example/certs", lambda c: c.web.access.jwks_url,
      "https://keys.example/certs"),
     ("PV_VAPID_SUBJECT", "mailto:a@b.example", lambda c: c.push.vapid_subject,
@@ -348,6 +351,11 @@ def test_cameras_errors_name_variable_and_entry(
         ("PV_PROTECT_VERIFY_SSL", "2", "must be true or false"),
         ("PV_CF_ACCESS_ENFORCE", "on", "must be true or false"),
         ("PV_PUBLIC_BASE_URL", "cameras.example", "https://"),
+        ("PV_WORKER_URL", "worker:8080", "http://"),
+        ("PV_WORKER_URL", "ftp://worker:8080", "http://"),
+        ("PV_WORKER_URL", "http://", "http://"),
+        ("PV_WORKER_URL", "http://worker:99999", "http://"),
+        ("PV_WORKER_URL", "http://worker:8080/?x=1", "http://"),
         ("PV_VAPID_SUBJECT", "stefan", "mailto:"),
         ("PV_CF_ACCESS_JWKS_URL", "http://keys.example", "https://"),
         ("PV_LOG_LEVEL", "loud", "debug, info"),

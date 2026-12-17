@@ -55,6 +55,24 @@ export function formatClock(iso, opts = {}) {
   }).format(date);
 }
 
+/**
+ * The value of a datetime-local input ("2026-12-16T14:05") for a moment (ms since
+ * the epoch) as wall-clock time in timeZone (the browser's own when not given).
+ */
+export function toLocalInput(ms, timeZone) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(ms));
+  const get = (type) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}`;
+}
+
 /** "Today, 2:14 PM". */
 export function formatWhen(iso, opts = {}) {
   const day = formatDay(iso, opts);

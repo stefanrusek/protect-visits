@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+import httpx
 from fastapi import Request
 
 from .. import db
@@ -32,6 +33,8 @@ class WebContext:
     push_sender: PushSender
     clock: Callable[[], datetime]
     static_dir: Path
+    # How the replay API (C12b) reaches the worker; None: real network (tests inject one).
+    worker_transport: httpx.AsyncBaseTransport | None = None
     cameras: dict[str, CameraConfig] = field(init=False)
 
     def __post_init__(self) -> None:

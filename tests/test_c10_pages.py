@@ -524,3 +524,242 @@ def test_pages_render_under_a_fake_dom(tmp_path: Path) -> None:
     )
     assert result.returncode == 0, result.stderr + result.stdout
     assert "smoke ok" in result.stdout
+
+
+REPLAY_SMOKE = r"""import assert from "node:assert/strict";
+import { install } from "./fakedom.mjs";
+import { pathToFileURL } from "node:url";
+const S = pathToFileURL(process.env.PV_STATIC_DIR).href + "/js";
+const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
+async function until(check, what) {
+  for (let i = 0; i < 300; i += 1) {
+    if (check()) return;
+    await tick(10);
+  }
+  throw new Error("timed out waiting for " + what);
+}
+const info = {
+  timezone: "America/New_York",
+  max_hours: 6,
+  cameras: [
+    { key: "gate", name: "Gate" },
+    { key: "driveway", name: "Driveway" },
+    { key: "circle", name: "Circle" },
+    { key: "porch", name: "Porch" },
+    { key: "garage", name: "Garage" },
+  ],
+};
+const detections = [
+  {
+    camera_key: "gate",
+    start: "2026-12-16T19:05:00.000000Z",
+    local_start: "2026-12-16 14:05:00",
+    types: ["vehicle"],
+    event_id: "ev-1",
+  },
+  {
+    camera_key: "driveway",
+    start: "2026-12-16T19:05:06.000000Z",
+    local_start: "2026-12-16 14:05:06",
+    types: ["vehicle", "licensePlate"],
+    event_id: "ev-2",
+  },
+];
+const window_ = { from: "2026-12-16T19:00:00.000000Z", to: "2026-12-16T19:30:00.000000Z" };
+const answer = (dry) => ({
+  dry_run: dry,
+  fed: dry ? 0 : 2,
+  skipped: 1,
+  timezone: "America/New_York",
+  detections,
+  window: window_,
+});
+const visit = (id, start, extra = {}) => ({
+  id, state: "ready", start, end: start, duration_seconds: 218, capped: false, replayed: true,
+  cameras: [{ key: "gate", name: "Gate" }, { key: "driveway", name: "Driveway" }],
+  plates: [], plate_count: 0, poster_url: null, error: null, ...extra,
+});
+let replayFailure = null;
+let nothingNew = false;
+let posted = false;
+let polls = 0;
+const posts = [];
+const pages = [];
+const { main } = install((path, init) => {
+  const method = init.method || "GET";
+  if (path === "/api/replay" && method === "GET") return { body: info };
+  if (path === "/api/replay" && method === "POST") {
+    const body = JSON.parse(init.body);
+    posts.push(body);
+    if (replayFailure) return replayFailure;
+    if (nothingNew) {
+      return { body: { ...answer(body.dry_run), fed: 0, skipped: 3, detections: [] } };
+    }
+    if (!body.dry_run) posted = true;
+    return { body: answer(body.dry_run) };
+  }
+  if (path.startsWith("/api/visits?")) {
+    const before = new URLSearchParams(path.split("?")[1]).get("before");
+    pages.push(before);
+    if (!before) {
+      polls += 1;
+      // a live visit newer than the window, then the next page
+      const newer = visit("01JNEWER", "2026-12-17T10:00:00Z", { replayed: false });
+      return { body: { visits: [newer], next_before: "01JNEWER" } };
+    }
+    const visits = posted && polls >= 2
+      ? [
+          visit("01JREPLAYED", "2026-12-16T19:05:00.000000Z"),
+          visit("01JLIVEIN", "2026-12-16T19:10:00Z", { replayed: false }),
+          visit("01JOLDREPLAY", "2026-12-15T19:05:00Z"),
+        ]
+      : [visit("01JOLDREPLAY", "2026-12-15T19:05:00Z")];
+    return { body: { visits, next_before: "01JOLDREPLAY" } };
+  }
+  throw new Error("unexpected " + method + " " + path);
+});
+const ctx = {
+  params: {},
+  query: new URLSearchParams(""),
+  setTitle: (t) => (document.title = t),
+  navigate: () => {},
+  isCurrent: () => true,
+  popped: false,
+};
+const page = await import(`${S}/pages/replay.js`);
+page.timing.pollMs = 5;
+page.timing.settleMs = 40;
+page.timing.limitMs = 2000;
+const cleanup = await page.render(main, ctx);
+assert.equal(document.title, "Replay");
+assert.match(main.textContent, /America\/New_York/);
+const from = main.querySelector("#replay-from");
+const to = main.querySelector("#replay-to");
+assert.match(from.value, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+assert.match(to.value, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+assert.equal(from.attributes.type, "datetime-local");
+const boxes = main.querySelector("#replay-cameras").querySelectorAll("input");
+assert.deepEqual(
+  boxes.map((b) => b.attributes.value),
+  ["gate", "driveway", "circle", "porch", "garage"],
+);
+assert.ok(boxes.every((b) => b.checked));
+assert.match(main.querySelector("#replay-cameras").textContent, /Driveway/);
+
+// Preview: a dry run for the chosen cameras, listing what it would feed
+from.value = "2026-12-16T14:00";
+to.value = "2026-12-16T14:30";
+boxes[2].checked = false;
+main.querySelector("#replay-preview").dispatch("click");
+await until(() => main.querySelector("#replay-summary"), "the preview");
+assert.deepEqual(posts.at(-1), {
+  from: "2026-12-16T14:00", to: "2026-12-16T14:30",
+  cameras: ["gate", "driveway", "porch", "garage"], dry_run: true,
+});
+assert.equal(
+  main.querySelector("#replay-summary").textContent,
+  "Replay would feed 2 detections (1 detection in this window is already known). " +
+    "Nothing was fed.",
+);
+const items = main.querySelector("#replay-detections").querySelectorAll("li");
+assert.equal(items.length, 2);
+assert.match(items[1].textContent, /2:05:06 PM/);
+assert.match(items[1].textContent, /Driveway/);
+assert.match(items[1].textContent, /Vehicle, License plate/);
+assert.equal(main.querySelector("#replay-visits"), null);
+assert.equal(pages.length, 0, "a preview does not wait for visits");
+
+// Replay: every camera ticked sends null; then the replayed visit in the window appears
+boxes[2].checked = true;
+main.querySelector("#replay-run").dispatch("click");
+await until(() => main.querySelector("#replay-visits"), "the wait");
+assert.equal(posts.at(-1).cameras, null);
+assert.equal(posts.at(-1).dry_run, false);
+assert.match(main.querySelector("#replay-summary").textContent, /^Fed 2 detections/);
+const visitItems = () => main.querySelector("#replay-visits").querySelectorAll("li");
+await until(() => visitItems().length > 0, "the visit link");
+const links = main.querySelector("#replay-visits").querySelectorAll("a");
+assert.deepEqual(links.map((a) => a.attributes.href), ["/visits/01JREPLAYED"]);
+assert.match(main.querySelector("#replay-visits").textContent, /Ready/);
+assert.ok(pages.includes("01JNEWER"), "pages past newer visits");
+const waitText = () => main.querySelector("#replay-wait").textContent;
+await until(() => /ready/.test(waitText()), "the end of the wait");
+assert.equal(main.querySelector("#replay-wait").textContent, "The replayed visit is ready.");
+const pollsDone = pages.length;
+await tick(60);
+assert.equal(pages.length, pollsDone, "polling stopped");
+
+// Errors are shown in words
+const busy =
+  "A visit is open right now, and past detections cannot join a live visit. " +
+  "Try again in a minute.";
+const unreachable =
+  "Worker unreachable: the web app could not reach the worker (ConnectError). " +
+  "Check that the worker container is running, then try again.";
+const tooLong = "The window is longer than 6 hours; replay a shorter one";
+const protect = "Could not list Protect's events: boom";
+const failures = [
+  [409, busy, /Try again in a minute/],
+  [400, tooLong, /longer than 6 hours/],
+  [400, "To must be after From", /To must be after From/],
+  [502, unreachable, /^Worker unreachable/],
+  [502, protect, /^The replay failed: Could not list Protect's events: boom/],
+];
+for (const [status, detail, expected] of failures) {
+  replayFailure = { status, body: { detail } };
+  main.querySelector("#replay-run").dispatch("click");
+  await until(() => main.querySelector("#replay-result").querySelector(".notice"), "an error");
+  assert.match(main.querySelector("#replay-result").querySelector(".notice").textContent, expected);
+  assert.equal(main.querySelector("#replay-run").disabled, false);
+}
+replayFailure = null;
+
+// Nothing new fed: said plainly, and no waiting for a visit
+nothingNew = true;
+const pagesBefore = pages.length;
+main.querySelector("#replay-run").dispatch("click");
+await until(() => main.querySelector("#replay-summary"), "the empty answer");
+assert.equal(
+  main.querySelector("#replay-summary").textContent,
+  "Nothing new was fed (3 detections in this window are already known), " +
+    "so no new visit will be made.",
+);
+await tick(30);
+assert.equal(main.querySelector("#replay-visits"), null);
+assert.equal(pages.length, pagesBefore);
+
+// No camera ticked: refused in the page, nothing sent
+const before = posts.length;
+for (const b of boxes) b.checked = false;
+main.querySelector("#replay-preview").dispatch("click");
+await tick();
+assert.equal(posts.length, before);
+assert.match(main.querySelector("#replay-result").textContent, /Pick at least one camera/);
+cleanup();
+
+// the router renders the page for /replay and marks its tab
+window.location.href = "http://127.0.0.1:8000/replay";
+await import(`${S}/app.js`);
+const mainText = () => document.getElementById("main").textContent;
+await until(() => /Replay a past visit/.test(mainText()), "the routed page");
+assert.equal(document.title, "Replay · Protect Visits");
+console.log("replay smoke ok");
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_replay_page_under_a_fake_dom(tmp_path: Path) -> None:
+    """C12b: the Replay page's Preview, Replay with its wait for the visit, and errors."""
+    assert NODE is not None
+    (tmp_path / "fakedom.mjs").write_text(FAKE_DOM, encoding="utf-8")
+    (tmp_path / "replay.mjs").write_text(REPLAY_SMOKE, encoding="utf-8")
+    result = subprocess.run(
+        [NODE, str(tmp_path / "replay.mjs")],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=tmp_path,
+        env={**os.environ, "PV_STATIC_DIR": str(STATIC_DIR), "TZ": "UTC"},
+    )
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert "replay smoke ok" in result.stdout

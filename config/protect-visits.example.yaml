@@ -63,6 +63,7 @@ webhook:
 web:
   listen: 0.0.0.0:8000
   public_base_url: https://cameras.windsor.rusek.org
+  worker_url: http://worker:8080   # where the web app reaches the worker (replay from the web app, C12b)
   access:
     enforce_jwt: true              # verify Cf-Access-Jwt-Assertion on every request
     team_domain: ${PV_CF_ACCESS_TEAM_DOMAIN}    # e.g. <team>.cloudflareaccess.com, filled in at deploy
