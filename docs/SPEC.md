@@ -722,6 +722,21 @@ Acceptance:
 4. `--dry-run` feeds nothing and lists the same detections a real run would feed.
 5. README gains a short "Test with a past visit" section with the exact command.
 
+#### C12b. Replay from the web app (Stefan, 2026-12-17)
+
+Stefan expects to start a replay from the website, not only from a console. The CLI stays.
+
+- Page `/replay`, a fifth entry in the nav ("Replay"), behind the same Access check as everything else.
+- Form: From and To as `datetime-local` inputs, read as local time in `PV_TIMEZONE` (the page sends the wall-clock strings and the server converts them, using the same parser and limits as the CLI); one checkbox per configured camera (display name), all ticked by default; buttons "Preview" (dry run) and "Replay".
+- Preview shows the detections it would feed (local time, camera name, types) and how many are already known. Replay shows the same, then waits for the result: it polls `GET /api/visits` every 5 s for up to 5 minutes and lists, as links with their state, the replayed visits whose start lies in the window. If none appears it says so plainly (for example nothing new was fed). Errors are shown in words: a live visit is open (try again in a minute), window too long, To not after From, worker unreachable, Protect failed.
+- API: `POST /api/replay` with JSON `{"from": "YYYY-MM-DDTHH:MM[:SS]", "to": ..., "cameras": [keys] or null, "dry_run": bool}` (local times). It validates as the CLI does (400 with a message), then forwards to the worker's `POST {PV_WORKER_URL}/admin/replay/{PV_WEBHOOK_SECRET}` with the UTC body and relays the answer; the worker's 400/409/502 come back with the worker's message; an unreachable or timed-out worker (60 s) is 502 "worker unreachable". The secret never reaches the browser or the logs.
+- New setting `PV_WORKER_URL`, default `http://worker:8080` (the compose service name on the stack's internal network), used only by the web container. Nothing new is published on the host.
+
+Acceptance:
+1. API tests with a stub worker: dry run and real run relay the worker's answer; 400 for each bad input before any call; 409 and 502 relayed with their message; unreachable worker gives 502; the forwarded URL carries the secret and the response and logs do not.
+2. A browser test (CI): Preview then Replay against a stub, showing the detections and then a link to the replayed visit once the visits API returns it.
+3. README's "Test with a past visit" section leads with the web page and keeps the console command as the alternative.
+
 ## 6. Cross-cutting rules
 
 - Python 3.12, FastAPI, uvicorn, pydantic v2, uiprotect (pinned), pywebpush, PyJWT with cryptography, python-ulid; SQLite via the standard library. No other runtime dependencies without a spec change.
