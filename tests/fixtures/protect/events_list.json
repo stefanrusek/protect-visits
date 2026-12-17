@@ -1,0 +1,224 @@
+[
+  {
+    "id": "6763b2a10000000000000e01",
+    "modelKey": "event",
+    "type": "smartDetectZone",
+    "start": 1797534123123,
+    "end": 1797534131456,
+    "score": 92,
+    "camera": "6763a1f0000000000000c001",
+    "partition": null,
+    "user": null,
+    "smartDetectTypes": [
+      "vehicle",
+      "licensePlate"
+    ],
+    "smartDetectEvents": [],
+    "thumbnail": "e-6763b2a10000000000000e01",
+    "heatmap": "e-6763b2a10000000000000e01",
+    "isFavorite": false,
+    "favoriteObjectIds": [],
+    "deletionType": null,
+    "locked": false,
+    "metadata": {
+      "detectedThumbnails": [
+        {
+          "type": "vehicle",
+          "croppedId": "6763b2a20000000000000f01",
+          "clockBestWall": 1797534125500,
+          "name": "abc-123",
+          "confidence": 87,
+          "group": {
+            "id": "6763b2a30000000000000a01",
+            "matchedName": "UPS truck",
+            "confidence": 87
+          },
+          "attributes": {
+            "color": {
+              "val": "white",
+              "confidence": 90
+            },
+            "vehicleType": {
+              "val": "van",
+              "confidence": 84
+            },
+            "zone": [
+              1
+            ],
+            "trackerId": 4812
+          }
+        },
+        {
+          "type": "licensePlate",
+          "croppedId": "6763b2a20000000000000f02",
+          "clockBestWall": 1797534125600,
+          "name": "ABC 123",
+          "confidence": 93,
+          "group": {
+            "id": "6763b2a30000000000000a01",
+            "matchedName": "UPS truck",
+            "confidence": 93
+          },
+          "attributes": {
+            "zone": [
+              1
+            ],
+            "trackerId": 4812
+          }
+        },
+        {
+          "type": "vehicle",
+          "croppedId": "6763b2a20000000000000f03",
+          "clockBestWall": 1797534128000,
+          "name": "xyz 789",
+          "confidence": 61,
+          "group": {
+            "id": "6763b2a30000000000000a02",
+            "matchedName": null
+          },
+          "attributes": {
+            "color": {
+              "val": "black",
+              "confidence": 70
+            },
+            "zone": [
+              1
+            ],
+            "trackerId": 4813
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "6763b2a10000000000000e06",
+    "modelKey": "event",
+    "type": "motion",
+    "start": 1797534124000,
+    "end": 1797534130000,
+    "score": 40,
+    "camera": "6763a1f0000000000000c001",
+    "smartDetectTypes": [],
+    "smartDetectEvents": [],
+    "metadata": {}
+  },
+  {
+    "id": "6763b2a10000000000000e02",
+    "modelKey": "event",
+    "type": "smartDetectLine",
+    "start": 1797534129000,
+    "end": 1797534138250,
+    "score": 80,
+    "camera": "6763a1f0000000000000c002",
+    "smartDetectTypes": [
+      "vehicle"
+    ],
+    "smartDetectEvents": [],
+    "thumbnail": "e-6763b2a10000000000000e02",
+    "isFavorite": false,
+    "metadata": {
+      "detectedThumbnails": [
+        {
+          "type": "vehicle",
+          "croppedId": "6763b2a20000000000000f04",
+          "clockBestWall": 1797534131000,
+          "confidence": 80,
+          "attributes": {
+            "color": {
+              "val": "silver",
+              "confidence": 77
+            },
+            "vehicleType": {
+              "val": "sedan",
+              "confidence": 81
+            },
+            "zone": [
+              1
+            ],
+            "trackerId": 4820
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "6763b2a10000000000000e04",
+    "modelKey": "event",
+    "type": "smartDetectZone",
+    "start": 1797534137000,
+    "end": null,
+    "score": 75,
+    "camera": "6763a1f0000000000000c003",
+    "smartDetectTypes": [
+      "vehicle"
+    ],
+    "smartDetectEvents": [],
+    "thumbnail": "e-6763b2a10000000000000e04",
+    "isFavorite": false,
+    "metadata": {
+      "detectedThumbnails": []
+    }
+  },
+  {
+    "id": "6763b2a10000000000000e05",
+    "modelKey": "event",
+    "type": "smartDetectZone",
+    "start": 1797534140000,
+    "end": 1797534150000,
+    "score": 70,
+    "camera": "6763a1f0000000000000c006",
+    "smartDetectTypes": [
+      "vehicle"
+    ],
+    "smartDetectEvents": [],
+    "metadata": {
+      "detectedThumbnails": []
+    }
+  },
+  {
+    "id": "6763b2a10000000000000e03",
+    "modelKey": "event",
+    "type": "smartDetectZone",
+    "start": 1797534153000,
+    "end": 1797534273000,
+    "score": 88,
+    "camera": "6763a1f0000000000000c004",
+    "smartDetectTypes": [
+      "person"
+    ],
+    "smartDetectEvents": [],
+    "thumbnail": "e-6763b2a10000000000000e03",
+    "isFavorite": false,
+    "metadata": {
+      "detectedThumbnails": [
+        {
+          "type": "person",
+          "croppedId": "6763b2a20000000000000f05",
+          "clockBestWall": 1797534160000,
+          "confidence": 88,
+          "attributes": {
+            "faceMask": {
+              "val": "none",
+              "confidence": 70
+            },
+            "zone": [
+              1
+            ],
+            "trackerId": 4830
+          }
+        },
+        {
+          "type": "face",
+          "croppedId": "6763b2a20000000000000f06",
+          "clockBestWall": 1797534161000,
+          "name": "Courier",
+          "confidence": 55,
+          "group": {
+            "id": "6763b2a30000000000000a09",
+            "matchedName": "Courier"
+          }
+        }
+      ]
+    }
+  }
+]

@@ -1,0 +1,16 @@
+{
+  "id": "6763b2a10000000000000e04",
+  "modelKey": "event",
+  "type": "smartDetectZone",
+  "start": 1797534137000,
+  "end": null,
+  "score": 75,
+  "camera": "6763a1f0000000000000c003",
+  "smartDetectTypes": ["vehicle"],
+  "smartDetectEvents": [],
+  "thumbnail": "e-6763b2a10000000000000e04",
+  "isFavorite": false,
+  "metadata": {
+    "detectedThumbnails": []
+  }
+}

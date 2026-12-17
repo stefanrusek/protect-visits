@@ -1,0 +1,32 @@
+{
+  "id": "6763b2a10000000000000e03",
+  "modelKey": "event",
+  "type": "smartDetectZone",
+  "start": 1797534153000,
+  "end": 1797534273000,
+  "score": 88,
+  "camera": "6763a1f0000000000000c004",
+  "smartDetectTypes": ["person"],
+  "smartDetectEvents": [],
+  "thumbnail": "e-6763b2a10000000000000e03",
+  "isFavorite": false,
+  "metadata": {
+    "detectedThumbnails": [
+      {
+        "type": "person",
+        "croppedId": "6763b2a20000000000000f05",
+        "clockBestWall": 1797534160000,
+        "confidence": 88,
+        "attributes": {"faceMask": {"val": "none", "confidence": 70}, "zone": [1], "trackerId": 4830}
+      },
+      {
+        "type": "face",
+        "croppedId": "6763b2a20000000000000f06",
+        "clockBestWall": 1797534161000,
+        "name": "Courier",
+        "confidence": 55,
+        "group": {"id": "6763b2a30000000000000a09", "matchedName": "Courier"}
+      }
+    ]
+  }
+}
