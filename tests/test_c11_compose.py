@@ -156,7 +156,7 @@ def test_healthchecks_use_python_urllib(compose: dict[str, Any], service: str, p
 def test_only_the_worker_publishes_a_port_bound_to_the_lan_ip(compose: dict[str, Any]) -> None:
     services = _services(compose)
     assert services["worker"]["ports"] == [
-        "${PV_LAN_IP:-192.168.1.5}:${PV_WEBHOOK_PORT:-8080}:8080"
+        "${PV_LAN_IP:-192.168.1.5}:${PV_WEBHOOK_PORT:-18080}:8080"
     ]
     assert services["worker"]["ports"][0].startswith("${PV_LAN_IP")
     for name in ("web", "cloudflared"):

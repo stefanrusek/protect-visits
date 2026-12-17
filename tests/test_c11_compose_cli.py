@@ -115,7 +115,7 @@ def test_config_with_required_variables_only(tmp_path: Path) -> None:
         "PV_BUILD_COMMIT": "unknown",
     }
     port = worker["ports"][0]
-    assert (port["host_ip"], port["published"], port["target"]) == ("192.168.1.5", "8080", 8080)
+    assert (port["host_ip"], port["published"], port["target"]) == ("192.168.1.5", "18080", 8080)
     assert data["volumes"]["nasnfs"]["driver_opts"] == {
         "type": "nfs",
         "o": "addr=10.100.0.5,nfsvers=4",

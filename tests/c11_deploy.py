@@ -43,7 +43,7 @@ class Var:
 DEPLOY_VARS: tuple[Var, ...] = (
     Var("PV_CLOUDFLARE_TUNNEL_TOKEN", None, required=True, secret=True),
     Var("PV_LAN_IP", "192.168.1.5", required=False, secret=False),
-    Var("PV_WEBHOOK_PORT", "8080", required=False, secret=False),
+    Var("PV_WEBHOOK_PORT", "18080", required=False, secret=False),
     Var("PV_NAS_ADDR", "10.100.0.5", required=False, secret=False),
     Var("PV_NAS_EXPORT_PATH", "/volume1/docker/protect-visits", required=False, secret=False),
     Var("PV_UID", "1032", required=False, secret=False),

@@ -24,7 +24,7 @@ The stack is a Portainer **Git stack** built from this repo and configured only 
 2. In Portainer: Stacks, Add stack, Repository. URL `https://github.com/stefanrusek/protect-visits`, reference `refs/heads/main`, compose path `docker-compose.yml`. The repo is public, so leave Authentication off.
 3. Environment variables: set the required ones (`PV_PROTECT_USERNAME`, `PV_PROTECT_PASSWORD`, `PV_WEBHOOK_SECRET`, `PV_CF_ACCESS_TEAM_DOMAIN`, `PV_CF_ACCESS_AUD`, `PV_CLOUDFLARE_TUNNEL_TOKEN`) and any defaults to change, ideally `PV_BUILD_COMMIT` too. You can also fill in a private copy of `.env.example` and use "Load variables from .env file". The full table is below.
 4. Deploy. Then run `protect-visits check-protect` in the worker container's console (see [Check the Protect connection](#check-the-protect-connection)).
-5. In Protect's Alarm Manager, create the alarm: vehicle and person detections on the five cameras, action Custom Webhook, method POST, URL `http://192.168.1.5:8080/hooks/protect/<PV_WEBHOOK_SECRET>`.
+5. In Protect's Alarm Manager, create the alarm: vehicle and person detections on the cameras in `PV_CAMERAS`, action Custom Webhook, method POST, URL `http://192.168.1.5:<PV_WEBHOOK_PORT>/hooks/protect/<PV_WEBHOOK_SECRET>` (`18080` unless you changed it).
 6. Open the site, enable notifications in Settings on each phone, and install the app from Chrome's menu.
 7. Updates: pull and redeploy the stack in Portainer (or turn on its GitOps polling). To force a restart with no change, bump `PV_DEPLOY_NONCE`.
 
@@ -93,7 +93,7 @@ Deployment (read only by `docker-compose.yml`):
 | --- | --- | --- |
 | `PV_CLOUDFLARE_TUNNEL_TOKEN` | required | Token of the Cloudflare Tunnel, for `cloudflared`. |
 | `PV_LAN_IP` | `192.168.1.5` | Host address the webhook port is bound to (the main LAN, not the NAS link). |
-| `PV_WEBHOOK_PORT` | `8080` | Host port for the webhook. |
+| `PV_WEBHOOK_PORT` | `18080` | Host port for the webhook (the container listens on 8080). |
 | `PV_NAS_ADDR` | `10.100.0.5` | NFS server on the direct link. |
 | `PV_NAS_EXPORT_PATH` | `/volume1/docker/protect-visits` | NFS export path; the folder must exist. |
 | `PV_UID` | `1032` | User the app containers run as (also a build argument). |
