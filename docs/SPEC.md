@@ -150,14 +150,20 @@ These are owned by chunk C0. Every other chunk depends on them and must not rede
 
 ### 4.1 Configuration
 
-One YAML file at `/config/protect-visits.yaml`, with secrets from environment variables (`${VAR}` expansion). Validated with pydantic at startup; invalid config exits non-zero with a message naming the bad key.
+Two sources feed one pydantic model (`Config`). Invalid config exits non-zero with a message naming the bad env var or key.
+
+- **Environment mode (default; what the Portainer stack uses).** When no config file is found, every setting comes from `PV_*` environment variables, with the defaults in 4.1.1. Only secrets and the Access values have no default. No file is mounted.
+- **File mode (optional, for local development).** If `PROTECT_VISITS_CONFIG` names a file, that file is used (it must exist). Otherwise, if `/config/protect-visits.yaml` exists, it is used. Strings in the file support `${VAR}` (unset is an error) and `${VAR:-default}`. In file mode the `PV_*` variables are not read except through `${...}` references in the file.
+- In both modes an empty string counts as unset, because Portainer and Compose pass an unset variable as empty.
+
+The YAML below shows the full shape, with the same values that environment mode uses by default.
 
 ```yaml
 protect:
   host: 192.168.1.4            # UNVR address
   port: 443
-  username: ${PROTECT_USERNAME}
-  password: ${PROTECT_PASSWORD}
+  username: ${PV_PROTECT_USERNAME}
+  password: ${PV_PROTECT_PASSWORD}
   verify_ssl: false            # UNVR uses a self-signed certificate
 
 cameras:                        # in-scope cameras; key = short name used in paths and UI
@@ -206,25 +212,98 @@ render:
 
 webhook:
   listen: 0.0.0.0:8080
-  secret: ${WEBHOOK_SECRET}        # at least 32 characters
+  secret: ${PV_WEBHOOK_SECRET}        # at least 32 characters
 
 web:
   listen: 0.0.0.0:8000
   public_base_url: https://cameras.windsor.rusek.org
   access:
     enforce_jwt: true              # verify Cf-Access-Jwt-Assertion on every request
-    team_domain: ${CF_ACCESS_TEAM_DOMAIN}       # e.g. <team>.cloudflareaccess.com, filled in at deploy
-    audience: ${CF_ACCESS_AUD}
+    team_domain: ${PV_CF_ACCESS_TEAM_DOMAIN}    # e.g. <team>.cloudflareaccess.com, filled in at deploy
+    audience: ${PV_CF_ACCESS_AUD}
+    # jwks_url: optional override; default https://<team_domain>/cdn-cgi/access/certs
 
 push:
-  vapid_public_key: ${VAPID_PUBLIC_KEY}
-  vapid_private_key: ${VAPID_PRIVATE_KEY}
-  vapid_subject: mailto:${VAPID_CONTACT}
+  # Both keys optional: if both are absent, a pair is generated once and kept in /state/vapid-keys.json.
+  vapid_public_key: ${PV_VAPID_PUBLIC_KEY:-}
+  vapid_private_key: ${PV_VAPID_PRIVATE_KEY:-}
+  vapid_subject: https://cameras.windsor.rusek.org   # defaults to public_base_url; mailto: also allowed
 
 paths:
   data_dir: /data
   state_db: /state/protect-visits.sqlite
 ```
+
+#### 4.1.1 Environment variables
+
+App settings (read by `worker` and `web` in environment mode). "Required" means startup fails with a message naming the variable.
+
+| Variable | Default | Setting |
+| --- | --- | --- |
+| `PV_PROTECT_HOST` | `192.168.1.4` | protect.host |
+| `PV_PROTECT_PORT` | `443` | protect.port |
+| `PV_PROTECT_USERNAME` | required | protect.username (the local Protect user, 3.1) |
+| `PV_PROTECT_PASSWORD` | required | protect.password |
+| `PV_PROTECT_VERIFY_SSL` | `false` | protect.verify_ssl |
+| `PV_CAMERAS` | `gate:Gate:outgoing:person,driveway:Driveway:incoming,circle:Circle,porch:Porch,garage:Garage:outgoing` | cameras (format below) |
+| `PV_VISIT_START_TYPES` | `vehicle` | visits.start_types (comma-separated) |
+| `PV_VISIT_EXTEND_TYPES` | `vehicle,person` | visits.extend_types |
+| `PV_VISIT_QUIET_SECONDS` | `30` | visits.quiet_seconds |
+| `PV_VISIT_MAX_MINUTES` | `15` | visits.max_visit_minutes |
+| `PV_EVENT_POLL_SECONDS` | `3` | visits.event_poll_seconds |
+| `PV_RECONCILE_SECONDS` | `60` | visits.reconcile_seconds |
+| `PV_RECONCILE_LOOKBACK_MINUTES` | `20` | visits.reconcile_lookback_minutes |
+| `PV_EXPORT_PRE_ROLL_SECONDS` | `5` | export.pre_roll_seconds |
+| `PV_EXPORT_POST_ROLL_SECONDS` | `5` | export.post_roll_seconds |
+| `PV_EXPORT_SETTLE_SECONDS` | `15` | export.settle_seconds |
+| `PV_EXPORT_CONCURRENCY` | `2` | export.concurrency |
+| `PV_EXPORT_RETRIES` | `3` | export.retries |
+| `PV_EXPORT_RETRY_BACKOFF_SECONDS` | `10,30,90` | export.retry_backoff_seconds |
+| `PV_RENDER_WIDTH` | `1920` | render.grid_width and render.sequence_width |
+| `PV_RENDER_HEIGHT` | `1080` | render.grid_height and render.sequence_height |
+| `PV_RENDER_FPS` | `15` | render.fps |
+| `PV_RENDER_CRF` | `23` | render.crf |
+| `PV_RENDER_PRESET` | `veryfast` | render.preset |
+| `PV_MIN_SHOT_SECONDS` | `2.0` | render.min_shot_seconds |
+| `PV_GAP_HOLD_SECONDS` | `2.0` | render.gap_hold_seconds |
+| `PV_GAP_SKIP_SECONDS` | `3.0` | render.gap_skip_seconds |
+| `PV_TIMEZONE` | `America/New_York` | render.timezone (also the containers' `TZ`) |
+| `PV_WEBHOOK_SECRET` | required, at least 32 characters | webhook.secret |
+| `PV_PUBLIC_BASE_URL` | `https://cameras.windsor.rusek.org` | web.public_base_url |
+| `PV_CF_ACCESS_ENFORCE` | `true` | web.access.enforce_jwt |
+| `PV_CF_ACCESS_TEAM_DOMAIN` | required when enforcing | web.access.team_domain, e.g. `<team>.cloudflareaccess.com` |
+| `PV_CF_ACCESS_AUD` | required when enforcing | web.access.audience (the Access application's AUD tag) |
+| `PV_CF_ACCESS_JWKS_URL` | `https://<team_domain>/cdn-cgi/access/certs` | web.access.jwks_url |
+| `PV_VAPID_PUBLIC_KEY` | unset (auto) | push.vapid_public_key; set both or neither |
+| `PV_VAPID_PRIVATE_KEY` | unset (auto) | push.vapid_private_key |
+| `PV_VAPID_SUBJECT` | value of `PV_PUBLIC_BASE_URL` | push.vapid_subject (`https://` or `mailto:`) |
+| `PV_LOG_LEVEL` | `info` | log level |
+
+Fixed in environment mode (they are container-internal): webhook listen `0.0.0.0:8080`, web listen `0.0.0.0:8000`, `/data`, `/state/protect-visits.sqlite`, the DejaVu font path.
+
+`PV_CAMERAS` format: comma-separated entries in grid order (the position sets `order`, starting at 1). Each entry is `key:Protect name[:plate direction][:person]`.
+- `key` matches `[a-z0-9-]+` and is used in paths and the UI.
+- `Protect name` is the camera's name in Protect, matched case-insensitively; it is also the display name. It may contain spaces but not `:` or `,`.
+- `plate direction` is `incoming`, `outgoing`, `both` or `unknown` (default `unknown`).
+- A trailing `person` sets `person_starts_visit: true`. `key:Name:person` (direction omitted) is also accepted.
+- Whitespace around entries and fields is trimmed. An empty list, a duplicate key or Protect name, or an unknown flag is an error naming `PV_CAMERAS` and the entry.
+
+Booleans accept `true/false/1/0/yes/no` (case-insensitive). Lists are comma-separated with whitespace trimmed.
+
+Deployment variables (read only by `docker-compose.yml`, see C11):
+
+| Variable | Default | Use |
+| --- | --- | --- |
+| `PV_CLOUDFLARE_TUNNEL_TOKEN` | required | `cloudflared`'s `TUNNEL_TOKEN` |
+| `PV_LAN_IP` | `192.168.1.5` | host address the webhook port is bound to |
+| `PV_WEBHOOK_PORT` | `8080` | host port for the webhook |
+| `PV_NAS_ADDR` | `10.100.0.5` | NFS server on the direct link |
+| `PV_NAS_EXPORT_PATH` | `/volume1/docker/protect-visits` | NFS export path (the folder must exist) |
+| `PV_UID` / `PV_GID` | `1032` / `1032` | user the app containers run as, also a build argument |
+| `PV_BUILD_COMMIT` | `unknown` | stamped into the image, shown by `/healthz` and `--version` |
+| `PV_DEPLOY_NONCE` | `0` | change and redeploy to force containers to be recreated |
+
+VAPID keys: `protect_visits.vapid.resolve_vapid_keys(config, state_dir) -> VapidKeys` returns the configured pair if both are set. If neither is set, it reads `<state_dir>/vapid-keys.json`, or creates it with a new pair (exclusive create, mode 0600; if another process created it first, read that one). `worker` and `web` share the `state` volume, so both get the same pair. Keys never appear in logs.
 
 ### 4.2 Domain types (Python, `protect_visits.models`)
 
@@ -335,10 +414,16 @@ Owns: repo layout (`src/protect_visits/`, `tests/`, `pyproject.toml` with uv or 
 
 Acceptance:
 1. Example config in 4.1 loads; each required key removed in turn fails with a message naming that key.
-2. `${VAR}` expansion works; an unset referenced variable is a startup error.
+2. File mode: `${VAR}` expansion works and an unset referenced variable is a startup error; `${VAR:-default}` uses the default when the variable is unset or empty.
+7. Environment mode: with only the required variables set, the loaded `Config` equals the example in 4.1 (with the auto VAPID keys absent); every default in 4.1.1 is covered by a test.
+8. Each required variable unset, or set to an empty string, fails with a message naming that variable; `PV_CF_ACCESS_TEAM_DOMAIN` and `PV_CF_ACCESS_AUD` are not required when `PV_CF_ACCESS_ENFORCE=false`.
+9. `PV_CAMERAS` parsing covers the default string, whitespace, `key:Name:person`, every direction, and each error case in 4.1.1.
+10. Bad numbers and booleans fail naming the variable. Setting only one VAPID key fails.
+11. Source selection: `PROTECT_VISITS_CONFIG` wins, then `/config/protect-visits.yaml`, then environment mode (the default path is injectable for tests).
+12. `resolve_vapid_keys` returns configured keys; otherwise it creates `vapid-keys.json` with mode 0600 and returns the same pair on later calls and to a second concurrent caller.
 3. Migrations create the schema on an empty DB and are idempotent on a second run.
 4. `Visit` round-trips through `visit.json` and through the DB without loss.
-5. `protect-visits vapid-keys` prints a new public/private key pair in the env-var format.
+5. `protect-visits vapid-keys` prints a new public/private key pair as `PV_VAPID_PUBLIC_KEY=...` and `PV_VAPID_PRIVATE_KEY=...` lines (optional; keys are generated automatically when unset).
 6. `protect-visits reindex` rebuilds the `visits`, `detections` and `plates` tables from `visit.json` files under a test data dir.
 
 ### C1. Protect gateway (uiprotect)
@@ -489,7 +574,7 @@ Acceptance:
 
 ### C8. Web Push sender
 
-Owns: `send_visit_notification(visit)` using `pywebpush` with VAPID keys from config; subscription storage functions; pruning.
+Owns: `send_visit_notification(visit)` using `pywebpush` with VAPID keys from `resolve_vapid_keys` (4.1.1); subscription storage functions; pruning.
 
 Rules:
 - Payload JSON: `{"title": "Visit at 2:14 PM", "body": "Gate, Driveway, Circle, Porch · 4 min · Plate ABC123", "url": "/visits/<id>", "image": "/media/<id>/poster.jpg", "tag": "<visit id>"}`. Under 3 KB.
@@ -523,14 +608,15 @@ Endpoints:
 Plate stats: over visits in the period, the share with at least one plate read; per camera (shown with its `plate_direction` hint), the share of its vehicle detections with a plate read; the most frequent plates with visit counts; and, for plates seen in 2 or more visits, how often each was read the same way (normalized string equal). This is the page Stefan uses to judge whether plates are reliable enough to filter on.
 
 Access control:
-- When `enforce_jwt` is true, every request except `/healthz` must carry a valid `Cf-Access-Jwt-Assertion` header, verified against `https://<team_domain>/cdn-cgi/access/certs` (cached, refreshed on unknown `kid`), with the configured audience. Invalid or missing: `403`.
+- When `enforce_jwt` is true, every request except `/healthz` must carry a valid Access JWT: the `Cf-Access-Jwt-Assertion` header first, else the `CF_Authorization` cookie. It is verified fresh on every request (no app session or cookie of our own) against the JWKS at `jwks_url` (default `https://<team_domain>/cdn-cgi/access/certs`): RS256 signature with a matching `kid`, `aud` containing the configured audience, `exp` and `nbf` with 60 s leeway, and `iss` equal to `https://<team_domain>`. The JWKS response is cached and refetched when an unknown `kid` arrives (at most once per 60 s). Invalid or missing: `403`. A JWKS fetch failure is logged and also returns `403`, never a pass.
+- This follows the pattern of Stefan's homeschool-os app, which runs behind the same kind of Access setup.
 - Media path parameters are validated against the DB; no path built from user input reaches the filesystem.
 - Delete removes the visit directory with `shutil.rmtree` only after checking it is under `data_dir/visits/`.
 
 Acceptance:
 1. API tests against a seeded DB and data dir cover list paging, filters, detail, delete (including the `409` cases and that files are gone), and stats math on a fixture set with known answers.
 2. Range requests return `206` with correct `Content-Range`; a full GET returns `200`.
-3. JWT middleware: valid token passes; wrong audience, expired, bad signature and missing header return `403`; tested with a locally generated key set.
+3. JWT middleware: valid header token passes; valid cookie token passes; wrong audience, wrong issuer, expired, bad signature, unknown `kid` after refetch, and missing token return `403`; key rotation (new `kid`) triggers one refetch; tested with a locally generated key set and a fake JWKS transport.
 4. Path traversal attempts (`../`) return `404`.
 
 ### C10. Web UI and PWA
@@ -553,44 +639,67 @@ Acceptance:
 3. Lighthouse PWA installability checks pass (manifest, service worker, icons).
 4. Every page works at 360 px wide without horizontal scrolling.
 
-### C11. Packaging and deployment
+### C11. Packaging and deployment (Portainer Git stack)
 
-Owns: `Dockerfile` (python:3.12-slim + ffmpeg + DejaVu fonts, runs as UID/GID 1032 with `/state` pre-created and owned by 1032 so a new named volume inherits that owner, `HEALTHCHECK`), `docker-compose.yml`, `.env.example`, `config/protect-visits.example.yaml`, and README deployment steps.
+Owns: `Dockerfile`, `docker-compose.yml` at the repo root, `.env.example`, `config/protect-visits.example.yaml` (file mode, local development only), and the README's deployment section.
 
-Compose:
-- Services `worker`, `web`, `cloudflared` as in 2.1; `restart: unless-stopped`.
-- `worker` publishes `8080` bound to the PowerEdge's main LAN address (`LAN_IP=192.168.1.5` in `.env.example`), not `0.0.0.0` on all interfaces, so it is not exposed on the direct NAS link.
-- `web` publishes nothing; `cloudflared` reaches it on the compose network.
-- Volumes: named volume `nasnfs` to `/data` in both app containers; named volume `state` to `/state` in both; config directory read-only to `/config`.
-- NAS volume, matching the pattern Stefan uses for his other containers:
+Deployment model, decided: Stefan deploys with a Portainer **Git stack** pointed at this repo, with compose path `docker-compose.yml` and every value set as a stack environment variable. Portainer **builds the image from the repo**; nothing is pushed to a registry. This is the same model Stefan's homeschool-os stack already runs in the same Portainer, which builds its `api` and `web` images from its repo with `build: context: .`. A prebuilt image was rejected because a private GHCR image would need a publish workflow plus registry credentials in Portainer. The one credential Portainer does need is read access to this private repo (a GitHub fine-grained token with read-only Contents on `protect-visits`), entered in the stack's Authentication section, never in the repo.
+
+Dockerfile:
+- `python:3.12-slim` plus ffmpeg and `fonts-dejavu-core`; installs the locked dependencies, then the package.
+- Build args `PV_UID` and `PV_GID` (default 1032) create the runtime user and pre-create `/state` and `/data` owned by it, so a new named volume inherits that owner. Build arg `PV_BUILD_COMMIT` becomes an env var shown by `/healthz` and `protect-visits --version`.
+- No config file baked in; environment mode is the default.
+- `HEALTHCHECK` is defined in compose instead (it differs per service).
+
+Compose rules, learned from homeschool-os's history with Portainer's bundled Compose engine:
+- One flat, self-contained file. No `include:`, no `extends:`, no override files, no `!override` or `!reset` tags (Portainer's engine rejected both merge styles there).
+- No top-level `name:`; Portainer names the project after the stack.
+- Each service lists its variables in an explicit `environment:` block (`PV_X: ${PV_X:-default}` for defaulted values, bare `${PV_X}` for required ones). Never `env_file:`, because Portainer's stack variables feed `${...}` interpolation and do not create a `.env` file.
+- Defaults in compose match 4.1.1 exactly; a test checks this.
+- Every service carries the label `protect-visits.deploy-nonce: ${PV_DEPLOY_NONCE:-0}`. Changing it in Portainer and redeploying recreates containers even when nothing else changed.
+
+Services:
+- `worker`: `build` (context `.`, args `PV_UID`, `PV_GID`, `PV_BUILD_COMMIT`), `image: protect-visits:local`, `command: ["protect-visits", "worker"]`, `user: "${PV_UID:-1032}:${PV_GID:-1032}"`, `TZ: ${PV_TIMEZONE:-America/New_York}`, ports `"${PV_LAN_IP:-192.168.1.5}:${PV_WEBHOOK_PORT:-8080}:8080"` (bound to the main LAN address, not the NAS link), volumes `nasnfs:/data` and `state:/state`, healthcheck with Python's urllib against `http://127.0.0.1:8080/healthz`, `restart: unless-stopped`.
+- `web`: the identical `build:` block and `image: protect-visits:local` (the second build is a cache hit; homeschool-os builds its two services the same way), `command: ["protect-visits", "web"]`, same user, TZ and volumes, publishes no ports, healthcheck against `http://127.0.0.1:8000/healthz`.
+- `cloudflared`: `cloudflare/cloudflared:latest`, `command: ["tunnel", "--no-autoupdate", "run"]`, `TUNNEL_TOKEN: ${PV_CLOUDFLARE_TUNNEL_TOKEN}`, no ports (it dials out), `depends_on: web` healthy, `restart: unless-stopped`.
+
+Volumes:
 
 ```yaml
 volumes:
   nasnfs:
     driver_opts:
       type: "nfs"
-      o: "addr=${NAS_ADDR:-10.100.0.5},nfsvers=4"
-      device: ":${NAS_EXPORT_PATH:-/volume1/docker/protect-visits}"
+      o: "addr=${PV_NAS_ADDR:-10.100.0.5},nfsvers=4"
+      device: ":${PV_NAS_EXPORT_PATH:-/volume1/docker/protect-visits}"
   state: {}
 ```
 
-- Both app services run with `user: "1032:1032"` so files on the NAS get the same owner as Stefan's other containers.
-- The export path is a `.env` value; the default `/volume1/docker/protect-visits` is to be confirmed by Stefan, and the folder must exist on the NAS before first start.
-- `TZ` from `.env`.
+`.env.example` lists every variable in 4.1.1 (both tables) with its default or blank for secrets, grouped as required and optional. It works for a local `docker compose up`, and in Portainer it can be loaded with "Load variables from .env file" after the secrets are filled in. It is committed with no secret values.
 
-README steps (each a short numbered list):
-1. Create the local Protect user and role (3.1).
-2. Create the Alarm Manager alarm: trigger on vehicle detections on the five cameras and person detections on the five cameras (the worker decides which people open a visit), action Custom Webhook, POST, URL `http://192.168.1.5:8080/hooks/protect/<secret>`.
-3. Create the folder `/volume1/docker/protect-visits` on the NAS (or set `NAS_EXPORT_PATH` to another folder) with the same NFS permissions as the other Docker folders; compose mounts it over NFSv4 from 10.100.0.5.
-4. Generate VAPID keys with `docker compose run --rm worker protect-visits vapid-keys`.
-5. Create the Cloudflare Tunnel and the public hostname `cameras.windsor.rusek.org` pointing to `http://web:8000`; put the tunnel token in `.env`.
-6. Create the Cloudflare Access application for that hostname, allow Stefan's and his wife's identities, set a long session duration (for example 1 month) so notification taps don't hit a login page often, and copy the application audience tag into `.env`.
-7. `docker compose up -d`; run `check-protect`; open the site; enable notifications in Settings on each phone; install the PWA from Chrome's menu.
+README "Deploy with Portainer" section (short numbered lists):
+1. Before deploying:
+   1. Create the local Protect user and role (3.1).
+   2. Create the folder `/volume1/docker/protect-visits` on the NAS (or another folder, then set `PV_NAS_EXPORT_PATH`) with the same NFS permissions as the other Docker folders. Docker mounts it; it does not create it.
+   3. Create a Cloudflare Tunnel and copy its token. Add the public hostname `cameras.windsor.rusek.org` with service `http://web:8000`.
+   4. Create a Cloudflare Access application for that hostname; allow Stefan's and his wife's identities; set a long session (for example 1 month) so taps on notifications rarely hit a login page; copy its AUD tag. The team domain is the same one homeschool-os uses.
+   5. Generate a webhook secret, for example `openssl rand -hex 32`.
+   6. Create a GitHub fine-grained token with read-only Contents on `protect-visits`.
+2. In Portainer: Stacks, Add stack, Repository. URL `https://github.com/stefanrusek/protect-visits`, reference `refs/heads/main`, compose path `docker-compose.yml`, Authentication on with the GitHub user and token.
+3. Environment variables: set the required ones (`PV_PROTECT_USERNAME`, `PV_PROTECT_PASSWORD`, `PV_WEBHOOK_SECRET`, `PV_CF_ACCESS_TEAM_DOMAIN`, `PV_CF_ACCESS_AUD`, `PV_CLOUDFLARE_TUNNEL_TOKEN`) and any defaults to change, ideally `PV_BUILD_COMMIT` too. The full table follows the steps.
+4. Deploy. Then in Portainer's console for the worker container run `protect-visits check-protect`.
+5. In Protect's Alarm Manager create the alarm: vehicle and person detections on the five cameras, action Custom Webhook, POST, URL `http://192.168.1.5:8080/hooks/protect/<PV_WEBHOOK_SECRET>`.
+6. Open the site, enable notifications in Settings on each phone, and install the app from Chrome's menu.
+7. Updates: pull and redeploy the stack in Portainer (or turn on its GitOps polling). To force a restart with no change, bump `PV_DEPLOY_NONCE`.
+
+The README then lists every variable from 4.1.1 with its default and one line on what it does.
 
 Acceptance:
-1. `docker compose config` validates with `.env.example`.
-2. The image builds in CI; `protect-visits --help` runs in it; ffmpeg and the font exist in it.
-3. A CI smoke test brings up `worker` and `web` with the fake gateway (`PROTECT_FAKE=1`, test-only), posts a webhook, and sees a `ready` visit through the web API within 120 seconds.
+1. `docker compose config` succeeds with `.env.example`, and with only the required variables set in the shell and no `.env` file (the Portainer case); the resolved file has no `include`, `extends`, override tags or top-level `name`.
+2. A test parses `docker-compose.yml` and checks: every app setting in 4.1.1 is passed to both app services with the same default as 4.1.1; required ones are bare `${PV_X}`; no service uses `env_file`; `web` and `cloudflared` publish no ports; the worker port is bound to `${PV_LAN_IP...}`; every service has the deploy-nonce label.
+3. A test checks `.env.example` lists exactly the variables in 4.1.1 and holds no secret values.
+4. The image builds in CI; `protect-visits --help` runs in it; ffmpeg and the font exist in it; it runs as UID 1032 by default.
+5. A CI smoke test brings up `worker` and `web` with the fake gateway (`PV_FAKE_PROTECT=1`, test-only and absent from compose) and `PV_CF_ACCESS_ENFORCE=false`, posts a webhook, and sees a `ready` visit through the web API within 120 seconds.
 
 ---
 
@@ -612,14 +721,16 @@ Acceptance:
 | --- | --- | --- |
 | 1 | Protect local user role | Start with View Only; raise it only if export is refused (3.1) |
 | 2 | License plates | All cameras can read plates, by direction: gate outgoing, driveway incoming, circle unknown, garage outgoing, porch unknown; not every angle works. Recorded per read with camera, time and direction hint; no filtering |
-| 3 | NAS access | Docker NFS volume, NFSv4 from 10.100.0.5, export path set in `.env`, files as UID/GID 1032 |
+| 3 | NAS access | Docker NFS volume, NFSv4 from 10.100.0.5, export path from `PV_NAS_EXPORT_PATH`, files as UID/GID 1032 |
 | 4 | Person with no vehicle | A person at the gate starts a visit; elsewhere a person only extends one (`person_starts_visit` per camera) |
 | 5 | Hostname | `cameras.windsor.rusek.org`; Access team domain set at deploy |
 | 6 | Time zone | America/New_York |
 | 7 | Timing | Pre-roll and post-roll 5 s, settle delay 15 s |
 | 8 | Idle cameras in the grid | Left out; only cameras that saw something get a tile |
+| 9 | Deployment | Portainer Git stack from this repo, `docker-compose.yml` at the root, image built by Portainer from the repo, every value from stack environment variables (C11) |
+| 10 | Cloudflare | Follow homeschool-os: token-mode `cloudflared` with no ports, Access JWT verified on every request from header or cookie, no app session (C9, C11) |
 
 ### 7.2 Still needed before deploy (not before building)
 
 - Confirm the NAS export path (default `/volume1/docker/protect-visits`) and create that folder.
-- Cloudflare Access team domain and application audience tag, entered in `.env` at deploy.
+- In Portainer: the Protect user's name and password, a webhook secret, the tunnel token, the Access team domain and AUD tag, and a GitHub read-only token for the repo.
