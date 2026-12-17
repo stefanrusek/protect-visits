@@ -17,7 +17,6 @@ from __future__ import annotations
 import argparse
 import importlib
 import logging
-import os
 import sys
 from collections.abc import Callable, Sequence
 from typing import cast
@@ -55,18 +54,23 @@ def build_parser() -> argparse.ArgumentParser:
         "-c",
         "--config",
         default=None,
-        help=f"config file (default: ${CONFIG_PATH_ENV} or {DEFAULT_CONFIG_PATH})",
+        help=(
+            f"config file (default: ${CONFIG_PATH_ENV}, else {DEFAULT_CONFIG_PATH} "
+            "if it exists, else PV_* environment variables)"
+        ),
     )
     parser.add_argument(
         "--log-level",
-        default=os.environ.get("PROTECT_VISITS_LOG_LEVEL", "INFO"),
-        help="log level (default: $PROTECT_VISITS_LOG_LEVEL or INFO)",
+        default=None,
+        help="log level (default: the configured log level, PV_LOG_LEVEL in environment mode)",
     )
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     sub.add_parser("worker", help="run the worker (webhook, grouper, exporter, renderer, push)")
     sub.add_parser("web", help="run the website and API")
     sub.add_parser("reindex", help="rebuild the catalog from visit.json files on the NAS")
-    sub.add_parser("vapid-keys", help="print a new VAPID key pair for .env")
+    sub.add_parser(
+        "vapid-keys", help="print a new VAPID key pair (optional; generated automatically)"
+    )
     sub.add_parser("check-protect", help="check the Protect connection, cameras and export")
     return parser
 
@@ -91,8 +95,8 @@ def _cmd_vapid_keys() -> int:
     from .vapid import generate_vapid_keys
 
     keys = generate_vapid_keys()
-    print(f"VAPID_PUBLIC_KEY={keys.public_key}")
-    print(f"VAPID_PRIVATE_KEY={keys.private_key}")
+    print(f"PV_VAPID_PUBLIC_KEY={keys.public_key}")
+    print(f"PV_VAPID_PRIVATE_KEY={keys.private_key}")
     return 0
 
 
@@ -130,9 +134,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     secrets = [
         config.protect.password,
         config.webhook.secret,
-        config.push.vapid_private_key,
+        config.push.vapid_private_key or "",
     ]
-    setup_logging(args.log_level, secrets=secrets)
+    setup_logging(args.log_level or config.log_level, secrets=secrets)
 
     if command == "reindex":
         return _cmd_reindex(config)

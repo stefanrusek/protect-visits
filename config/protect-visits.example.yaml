@@ -1,11 +1,14 @@
-# protect-visits configuration (spec section 4.1). Copy to /config/protect-visits.yaml.
-# Secrets come from environment variables via ${VAR} expansion; an unset variable is an error.
+# protect-visits configuration file (spec section 4.1). File mode is optional and meant for
+# local development; the deployed stack uses environment mode (PV_* variables, no file).
+# Use it with PROTECT_VISITS_CONFIG=/path/to/this.yaml or copy it to /config/protect-visits.yaml.
+# Strings support ${VAR} (unset or empty is an error) and ${VAR:-default}.
+# The values below equal environment mode's defaults.
 
 protect:
   host: 192.168.1.4            # UNVR address
   port: 443
-  username: ${PROTECT_USERNAME}
-  password: ${PROTECT_PASSWORD}
+  username: ${PV_PROTECT_USERNAME}
+  password: ${PV_PROTECT_PASSWORD}
   verify_ssl: false            # UNVR uses a self-signed certificate
 
 cameras:                        # in-scope cameras; key = short name used in paths and UI
@@ -54,20 +57,22 @@ render:
 
 webhook:
   listen: 0.0.0.0:8080
-  secret: ${WEBHOOK_SECRET}        # at least 32 characters
+  secret: ${PV_WEBHOOK_SECRET}        # at least 32 characters
 
 web:
   listen: 0.0.0.0:8000
   public_base_url: https://cameras.windsor.rusek.org
   access:
     enforce_jwt: true              # verify Cf-Access-Jwt-Assertion on every request
-    team_domain: ${CF_ACCESS_TEAM_DOMAIN}       # e.g. <team>.cloudflareaccess.com, filled in at deploy
-    audience: ${CF_ACCESS_AUD}
+    team_domain: ${PV_CF_ACCESS_TEAM_DOMAIN}    # e.g. <team>.cloudflareaccess.com, filled in at deploy
+    audience: ${PV_CF_ACCESS_AUD}
+    # jwks_url: optional override; default https://<team_domain>/cdn-cgi/access/certs
 
 push:
-  vapid_public_key: ${VAPID_PUBLIC_KEY}
-  vapid_private_key: ${VAPID_PRIVATE_KEY}
-  vapid_subject: mailto:${VAPID_CONTACT}
+  # Both keys optional: if both are absent, a pair is generated once and kept in /state/vapid-keys.json.
+  vapid_public_key: ${PV_VAPID_PUBLIC_KEY:-}
+  vapid_private_key: ${PV_VAPID_PRIVATE_KEY:-}
+  vapid_subject: https://cameras.windsor.rusek.org   # defaults to public_base_url; mailto: also allowed
 
 paths:
   data_dir: /data

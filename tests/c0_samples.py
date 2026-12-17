@@ -1,4 +1,4 @@
-"""Sample visits for the C0 tests (importable by other tests too)."""
+"""Sample config and visits for the C0 tests (importable by other tests too)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 from ulid import ULID
 
+from protect_visits.config import Config, config_from_env
 from protect_visits.models import Detection, PlateRead, Visit, VisitState
 from protect_visits.visitfile import (
     SequencePlanEntry,
@@ -16,6 +17,25 @@ from protect_visits.visitfile import (
 )
 
 BASE = datetime(2026, 12, 17, 14, 2, 3, 123456, tzinfo=UTC)
+
+# The variables environment mode requires (spec 4.1.1), with test values.
+REQUIRED_ENV: dict[str, str] = {
+    "PV_PROTECT_USERNAME": "test-user",
+    "PV_PROTECT_PASSWORD": "test-password",
+    "PV_WEBHOOK_SECRET": "test-webhook-secret-0123456789abcdefghij",  # 40 characters
+    "PV_CF_ACCESS_TEAM_DOMAIN": "test.cloudflareaccess.com",
+    "PV_CF_ACCESS_AUD": "test-aud",
+}
+
+
+def make_config(**env_overrides: str) -> Config:
+    """An environment-mode :class:`Config` from :data:`REQUIRED_ENV` plus ``env_overrides``.
+
+    Does not read ``os.environ``. Example: ``make_config(PV_CAMERAS="gate:Gate")``.
+    Paths are the fixed container paths; for a temporary data dir use
+    ``cfg.model_copy(update={"paths": PathsConfig(data_dir=..., state_db=...)})``.
+    """
+    return config_from_env({**REQUIRED_ENV, **env_overrides})
 
 
 def make_visit(

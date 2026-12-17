@@ -1,4 +1,4 @@
-"""C0 acceptance 1 and 2: config loading, required keys, ${VAR} expansion."""
+"""C0 acceptance 1 and 2: file mode, required keys, ${VAR} and ${VAR:-default} expansion."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 import yaml
 
+from c0_samples import REQUIRED_ENV
 from protect_visits.config import (
     Config,
     ConfigError,
@@ -21,16 +22,7 @@ from protect_visits.config import (
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "config" / "protect-visits.example.yaml"
 
-ENV = {
-    "PROTECT_USERNAME": "visits",
-    "PROTECT_PASSWORD": "pw-secret",
-    "WEBHOOK_SECRET": "s" * 40,
-    "CF_ACCESS_TEAM_DOMAIN": "team.cloudflareaccess.com",
-    "CF_ACCESS_AUD": "aud-tag",
-    "VAPID_PUBLIC_KEY": "pub",
-    "VAPID_PRIVATE_KEY": "priv",
-    "VAPID_CONTACT": "stefan@example.com",
-}
+ENV = dict(REQUIRED_ENV)
 
 REQUIRED_KEYS = [
     "protect",
@@ -49,10 +41,6 @@ REQUIRED_KEYS = [
     "web.access",
     "web.access.team_domain",
     "web.access.audience",
-    "push",
-    "push.vapid_public_key",
-    "push.vapid_private_key",
-    "push.vapid_subject",
 ]
 
 
@@ -81,8 +69,8 @@ def test_example_loads_from_file() -> None:
     assert isinstance(cfg, Config)
     assert cfg.protect.host == "192.168.1.4"
     assert cfg.protect.port == 443
-    assert cfg.protect.username == "visits"
-    assert cfg.protect.password == "pw-secret"
+    assert cfg.protect.username == "test-user"
+    assert cfg.protect.password == "test-password"
     assert cfg.protect.verify_ssl is False
     assert [c.key for c in cfg.cameras] == ["gate", "driveway", "circle", "porch", "garage"]
     gate = cfg.camera("gate")
@@ -116,15 +104,17 @@ def test_example_loads_from_file() -> None:
     assert cfg.render.timezone == "America/New_York"
     assert cfg.render.tz.key == "America/New_York"
     assert cfg.webhook.listen_host == "0.0.0.0" and cfg.webhook.listen_port == 8080
-    assert cfg.webhook.secret == "s" * 40
+    assert cfg.webhook.secret == ENV["PV_WEBHOOK_SECRET"]
     assert cfg.web.listen_port == 8000
     assert cfg.web.public_base_url == "https://cameras.windsor.rusek.org"
     assert cfg.web.access.enforce_jwt is True
-    assert cfg.web.access.team_domain == "team.cloudflareaccess.com"
-    assert cfg.web.access.audience == "aud-tag"
-    assert cfg.push.vapid_public_key == "pub"
-    assert cfg.push.vapid_private_key == "priv"
-    assert cfg.push.vapid_subject == "mailto:stefan@example.com"
+    assert cfg.web.access.team_domain == "test.cloudflareaccess.com"
+    assert cfg.web.access.audience == "test-aud"
+    assert cfg.web.access.jwks_url == "https://test.cloudflareaccess.com/cdn-cgi/access/certs"
+    assert cfg.push.vapid_public_key is None
+    assert cfg.push.vapid_private_key is None
+    assert cfg.push.vapid_subject == "https://cameras.windsor.rusek.org"
+    assert cfg.log_level == "info"
     assert cfg.paths.data_dir == Path("/data")
     assert cfg.paths.state_db == Path("/state/protect-visits.sqlite")
     assert [c.key for c in cfg.cameras_by_order] == [
@@ -140,7 +130,7 @@ def test_example_loads_with_process_env(monkeypatch: pytest.MonkeyPatch) -> None
     for k, v in ENV.items():
         monkeypatch.setenv(k, v)
     cfg = load_config(EXAMPLE)
-    assert cfg.protect.username == "visits"
+    assert cfg.protect.username == "test-user"
 
 
 def test_config_path_from_env_var(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -161,7 +151,7 @@ def test_each_required_key_removed_fails_naming_it(key: str) -> None:
 
 def test_optional_sections_default_to_example_values() -> None:
     data = example_data()
-    for section in ("visits", "export", "render", "paths"):
+    for section in ("visits", "export", "render", "paths", "push"):
         del data[section]
     for cam in data["cameras"]:
         cam.pop("person_starts_visit")
@@ -172,6 +162,7 @@ def test_optional_sections_default_to_example_values() -> None:
     assert cfg.export == full.export
     assert cfg.render == full.render
     assert cfg.paths == full.paths
+    assert cfg.push == full.push
     assert all(c.person_starts_visit is False for c in cfg.cameras)
     assert all(c.plate_direction is PlateDirection.UNKNOWN for c in cfg.cameras)
 
@@ -180,28 +171,119 @@ def test_env_expansion_inside_strings() -> None:
     data = example_data()
     data["protect"]["host"] = "${HOST_A}.${HOST_B}"
     data["protect"]["port"] = "${PORT}"
-    cfg = parse_config(data, env={**ENV, "HOST_A": "unvr", "HOST_B": "lan", "PORT": "7443"})
+    data["push"]["vapid_subject"] = "mailto:${CONTACT}"
+    cfg = parse_config(
+        data,
+        env={**ENV, "HOST_A": "unvr", "HOST_B": "lan", "PORT": "7443", "CONTACT": "a@b.example"},
+    )
     assert cfg.protect.host == "unvr.lan"
     assert cfg.protect.port == 7443
-    assert cfg.push.vapid_subject == "mailto:stefan@example.com"
+    assert cfg.push.vapid_subject == "mailto:a@b.example"
 
 
 @pytest.mark.parametrize(
     ("var", "key"),
     [
-        ("PROTECT_PASSWORD", "protect.password"),
-        ("WEBHOOK_SECRET", "webhook.secret"),
-        ("VAPID_CONTACT", "push.vapid_subject"),
-        ("CF_ACCESS_AUD", "web.access.audience"),
+        ("PV_PROTECT_USERNAME", "protect.username"),
+        ("PV_PROTECT_PASSWORD", "protect.password"),
+        ("PV_WEBHOOK_SECRET", "webhook.secret"),
+        ("PV_CF_ACCESS_TEAM_DOMAIN", "web.access.team_domain"),
+        ("PV_CF_ACCESS_AUD", "web.access.audience"),
     ],
 )
-def test_unset_referenced_variable_is_an_error(var: str, key: str) -> None:
+@pytest.mark.parametrize("how", ["unset", "empty"])
+def test_unset_or_empty_referenced_variable_is_an_error(var: str, key: str, how: str) -> None:
     env = {k: v for k, v in ENV.items() if k != var}
+    if how == "empty":
+        env[var] = ""
     with pytest.raises(ConfigError) as info:
         load_config(EXAMPLE, env=env)
     msg = str(info.value)
     assert var in msg
     assert key in msg
+
+
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        ({}, "fallback"),
+        ({"X": ""}, "fallback"),
+        ({"X": "set"}, "set"),
+    ],
+)
+def test_default_form_uses_default_when_unset_or_empty(env: dict[str, str], expected: str) -> None:
+    assert expand_env("${X:-fallback}", env) == expected
+    assert expand_env("a-${X:-fallback}-b", env) == f"a-{expected}-b"
+
+
+def test_default_form_with_empty_default_and_special_characters() -> None:
+    assert expand_env("${X:-}", {}) == ""
+    assert expand_env("${X:-mailto:a@b.example}", {}) == "mailto:a@b.example"
+    assert expand_env("${X:-https://h/p?q=1}", {}) == "https://h/p?q=1"
+    assert expand_env("${X:-one} ${Y}", {"Y": "two"}) == "one two"
+    assert expand_env("$X {X} $${X:-d}", {}) == "$X {X} $d"
+
+
+def test_default_form_in_config_file() -> None:
+    data = example_data()
+    data["protect"]["host"] = "${PV_PROTECT_HOST:-192.168.1.4}"
+    data["protect"]["port"] = "${PV_PROTECT_PORT:-443}"
+    cfg = parse_config(data, env={**ENV, "PV_PROTECT_PORT": ""})
+    assert cfg.protect.host == "192.168.1.4"
+    assert cfg.protect.port == 443
+    cfg = parse_config(data, env={**ENV, "PV_PROTECT_HOST": "unvr.lan", "PV_PROTECT_PORT": "7443"})
+    assert cfg.protect.host == "unvr.lan"
+    assert cfg.protect.port == 7443
+
+
+def test_file_mode_does_not_read_pv_variables_directly() -> None:
+    cfg = load_config(EXAMPLE, env={**ENV, "PV_PROTECT_HOST": "elsewhere", "PV_RENDER_FPS": "5"})
+    assert cfg.protect.host == "192.168.1.4"
+    assert cfg.render.fps == 15
+
+
+def test_vapid_keys_both_set_in_file() -> None:
+    cfg = load_config(
+        EXAMPLE, env={**ENV, "PV_VAPID_PUBLIC_KEY": "pub", "PV_VAPID_PRIVATE_KEY": "priv"}
+    )
+    assert cfg.push.vapid_public_key == "pub"
+    assert cfg.push.vapid_private_key == "priv"
+
+
+@pytest.mark.parametrize("var", ["PV_VAPID_PUBLIC_KEY", "PV_VAPID_PRIVATE_KEY"])
+def test_only_one_vapid_key_in_file_fails(var: str) -> None:
+    with pytest.raises(ConfigError, match=r"push: set both vapid_public_key and vapid_private"):
+        load_config(EXAMPLE, env={**ENV, var: "only-one"})
+
+
+def test_vapid_subject_defaults_to_public_base_url() -> None:
+    data = example_data()
+    del data["push"]["vapid_subject"]
+    data["web"]["public_base_url"] = "https://cams.example/"
+    cfg = parse_config(data, env=ENV)
+    assert cfg.web.public_base_url == "https://cams.example"
+    assert cfg.push.vapid_subject == "https://cams.example"
+
+
+def test_jwks_url_override_and_default() -> None:
+    data = example_data()
+    data["web"]["access"]["jwks_url"] = "https://keys.example/certs"
+    assert parse_config(data, env=ENV).web.access.jwks_url == "https://keys.example/certs"
+    data["web"]["access"]["jwks_url"] = ""
+    cfg = parse_config(data, env=ENV)
+    assert cfg.web.access.jwks_url == "https://test.cloudflareaccess.com/cdn-cgi/access/certs"
+    data["web"]["access"]["jwks_url"] = "http://keys.example/certs"
+    with pytest.raises(ConfigError, match=r"web\.access\.jwks_url"):
+        parse_config(data, env=ENV)
+
+
+def test_log_level_in_file() -> None:
+    data = example_data()
+    data["log_level"] = "DEBUG"
+    assert parse_config(data, env=ENV).log_level == "debug"
+    data["log_level"] = "loud"
+    with pytest.raises(ConfigError, match="log_level"):
+        parse_config(data, env=ENV)
 
 
 def test_unset_variable_in_list_names_index() -> None:
@@ -218,11 +300,6 @@ def test_expand_env_leaves_non_strings() -> None:
     }
 
 
-def test_empty_variable_counts_as_set_but_required_strings_must_be_non_empty() -> None:
-    with pytest.raises(ConfigError, match=r"protect\.username"):
-        load_config(EXAMPLE, env={**ENV, "PROTECT_USERNAME": ""})
-
-
 def test_jwt_settings_optional_when_not_enforced() -> None:
     data = example_data()
     data["web"]["access"] = {"enforce_jwt": False}
@@ -230,6 +307,7 @@ def test_jwt_settings_optional_when_not_enforced() -> None:
     assert cfg.web.access.enforce_jwt is False
     assert cfg.web.access.team_domain is None
     assert cfg.web.access.audience is None
+    assert cfg.web.access.jwks_url is None
 
 
 @pytest.mark.parametrize(

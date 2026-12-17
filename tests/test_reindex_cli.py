@@ -14,24 +14,16 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from c0_samples import BASE, make_record, make_visit
+from c0_samples import BASE, REQUIRED_ENV, make_record, make_visit
 from protect_visits import cli, db
+from protect_visits.config import Config
 from protect_visits.models import VisitState
 from protect_visits.reindex import find_visit_files, reindex
 from protect_visits.vapid import b64url_decode, b64url_encode
 from protect_visits.visitfile import VisitRecord, visit_dir, write_visit_json
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "config" / "protect-visits.example.yaml"
-ENV = {
-    "PROTECT_USERNAME": "visits",
-    "PROTECT_PASSWORD": "pw-secret",
-    "WEBHOOK_SECRET": "s" * 40,
-    "CF_ACCESS_TEAM_DOMAIN": "team.cloudflareaccess.com",
-    "CF_ACCESS_AUD": "aud-tag",
-    "VAPID_PUBLIC_KEY": "pub",
-    "VAPID_PRIVATE_KEY": "priv",
-    "VAPID_CONTACT": "stefan@example.com",
-}
+ENV = dict(REQUIRED_ENV)
 
 
 # -- vapid-keys ------------------------------------------------------------------------
@@ -50,8 +42,8 @@ def _parse_env_lines(text: str) -> dict[str, str]:
 def test_vapid_keys_prints_valid_pair(capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["vapid-keys"]) == 0
     env = _parse_env_lines(capsys.readouterr().out)
-    assert set(env) == {"VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY"}
-    pub, priv = env["VAPID_PUBLIC_KEY"], env["VAPID_PRIVATE_KEY"]
+    assert set(env) == {"PV_VAPID_PUBLIC_KEY", "PV_VAPID_PRIVATE_KEY"}
+    pub, priv = env["PV_VAPID_PUBLIC_KEY"], env["PV_VAPID_PRIVATE_KEY"]
     for value in (pub, priv):
         assert re.fullmatch(r"[A-Za-z0-9_-]+", value), "urlsafe base64 without padding"
     raw_pub, raw_priv = b64url_decode(pub), b64url_decode(priv)
@@ -67,9 +59,9 @@ def test_vapid_keys_accepted_by_py_vapid(capsys: pytest.CaptureFixture[str]) -> 
 
     cli.main(["vapid-keys"])
     env = _parse_env_lines(capsys.readouterr().out)
-    vapid = Vapid.from_string(env["VAPID_PRIVATE_KEY"])
+    vapid = Vapid.from_string(env["PV_VAPID_PRIVATE_KEY"])
     pub = vapid.public_key.public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
-    assert b64url_encode(pub) == env["VAPID_PUBLIC_KEY"]
+    assert b64url_encode(pub) == env["PV_VAPID_PUBLIC_KEY"]
 
 
 def test_vapid_keys_are_new_each_time(capsys: pytest.CaptureFixture[str]) -> None:
@@ -84,7 +76,7 @@ def test_console_script_runs() -> None:
     if not exe.exists():
         pytest.skip("console script not installed")
     out = subprocess.run([str(exe), "vapid-keys"], capture_output=True, text=True, check=True)
-    assert out.stdout.startswith("VAPID_PUBLIC_KEY=")
+    assert out.stdout.startswith("PV_VAPID_PUBLIC_KEY=")
     help_out = subprocess.run([str(exe), "--help"], capture_output=True, text=True, check=True)
     for command in ("worker", "web", "reindex", "vapid-keys", "check-protect"):
         assert command in help_out.stdout
@@ -274,10 +266,10 @@ def test_bad_config_exits_non_zero_naming_key(
 ) -> None:
     for k, v in ENV.items():
         monkeypatch.setenv(k, v)
-    monkeypatch.delenv("WEBHOOK_SECRET")
+    monkeypatch.delenv("PV_WEBHOOK_SECRET")
     assert cli.main(["--config", str(EXAMPLE), "reindex"]) == cli.EXIT_CONFIG
     err = capsys.readouterr().err
-    assert "webhook.secret" in err and "WEBHOOK_SECRET" in err
+    assert "webhook.secret" in err and "PV_WEBHOOK_SECRET" in err
 
 
 def test_python_dash_m(tmp_path: Path) -> None:
@@ -288,4 +280,48 @@ def test_python_dash_m(tmp_path: Path) -> None:
         check=True,
         env={**os.environ},
     )
-    assert out.stdout.startswith("VAPID_PUBLIC_KEY=")
+    assert out.stdout.startswith("PV_VAPID_PUBLIC_KEY=")
+
+
+def test_environment_mode_through_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import logging
+    import types
+
+    from protect_visits import config as config_mod
+
+    monkeypatch.delenv("PROTECT_VISITS_CONFIG", raising=False)
+    monkeypatch.setattr(config_mod, "DEFAULT_CONFIG_PATH", tmp_path / "absent.yaml")
+    for k, v in ENV.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setenv("PV_PROTECT_HOST", "env.lan")
+    monkeypatch.setenv("PV_LOG_LEVEL", "warning")
+    seen: list[Config] = []
+    fake = types.ModuleType("fake_env_runner")
+    fake.run = lambda config: seen.append(config)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "fake_env_runner", fake)
+    monkeypatch.setitem(cli.RUNNERS, "worker", ("fake_env_runner", "run"))
+    root = logging.getLogger()
+    old_level, old_handlers = root.level, list(root.handlers)
+    try:
+        assert cli.main(["worker"]) == 0
+        assert root.level == logging.WARNING
+        assert cli.main(["--log-level", "debug", "worker"]) == 0
+        assert root.level == logging.DEBUG
+    finally:
+        root.handlers[:] = old_handlers
+        root.setLevel(old_level)
+    assert seen[0].protect.host == "env.lan"
+
+
+def test_environment_mode_error_through_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from protect_visits import config as config_mod
+
+    monkeypatch.delenv("PROTECT_VISITS_CONFIG", raising=False)
+    monkeypatch.setattr(config_mod, "DEFAULT_CONFIG_PATH", tmp_path / "absent.yaml")
+    for k, v in ENV.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setenv("PV_EXPORT_CONCURRENCY", "lots")
+    assert cli.main(["reindex"]) == cli.EXIT_CONFIG
+    assert "PV_EXPORT_CONCURRENCY: must be an integer" in capsys.readouterr().err
