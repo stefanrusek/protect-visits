@@ -742,6 +742,21 @@ Acceptance:
 2. A browser test (CI): Preview then Replay against a stub, showing the detections and then a link to the replayed visit once the visits API returns it.
 3. README's "Test with a past visit" section leads with the web page and keeps the console command as the alternative.
 
+#### C12c. List Protect's raw events for a window (Stefan, 2026-12-17)
+
+Why: today's UPS stop became two visits. To decide the grouping fix (Protect first, see the open proposal), we need to see exactly what Protect recorded while the truck was parked, including loitering-zone detections (Stefan added a loitering zone on Circle Drive). Neither `check-protect` nor replay can show that: both ask Protect only for `smartDetectZone` and `smartDetectLine` events. This is read-only and changes no grouping.
+
+- `protect-visits check-protect --events --from TIME --to TIME [--camera KEY ...] [--motion]`. Times are local wall-clock in `PV_TIMEZONE`, parsed and limited exactly as replay's (`parse_window`, at most 6 hours; bad input exits 2 with the message, before logging in). `--camera` is repeatable and checked as replay's (`check_cameras`). `--from`, `--to`, `--camera` and `--motion` without `--events` are a usage error (exit 2). Without `--events`, `check-protect` runs its usual steps unchanged.
+- It logs in (as the usual check does), maps cameras, and asks Protect for events in the window of types `smartDetectZone`, `smartDetectLine`, `smartDetectLoiterZone`, plus `motion` when `--motion` is given, with no smart-detect-type filter. Results are filtered to the chosen cameras' Protect ids; with no `--camera`, events on Protect cameras that are not configured are listed too, named by their Protect camera name with "(not configured)".
+- Output (stdout), in start order: a header line with the window in local time and the time zone; then one line per event: local start (`YYYY-MM-DD HH:MM:SS`), local end or `ongoing`, duration in seconds (or `-`), camera (configured key, else Protect name), short type (`zone`, `line`, `loiter`, `motion`), smart detect types comma-separated (or `-`), event id. Then a count per type. With no events: one line saying none were found.
+- Exit 0 on success (also with no events), 1 if login or listing fails (the message says which), 2 for bad arguments. It prints no password or secret and changes nothing in Protect.
+- `UiprotectGateway` gains a method that lists raw events in a window for a given set of event types; the existing `list_events_raw` and `list_events` keep their zone and line types (the grouper does not use loitering events until the grouping proposal is approved).
+
+Acceptance:
+1. Tests with a fake gateway/client: the right event types are requested with and without `--motion`; output lines for zone, line, loiter and motion events (ended and ongoing) on configured and unconfigured cameras; `--camera` filtering; empty window; a listing error exits 1; each bad argument exits 2 before any Protect call; `--from` without `--events` exits 2; plain `check-protect` still runs its usual steps.
+2. README's "Check the Protect connection" section documents the option with an example.
+
+
 ## 6. Cross-cutting rules
 
 - Python 3.12, FastAPI, uvicorn, pydantic v2, uiprotect (pinned), pywebpush, PyJWT with cryptography, python-ulid; SQLite via the standard library. No other runtime dependencies without a spec change.
