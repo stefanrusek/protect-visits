@@ -99,7 +99,7 @@ Deployment (read only by `docker-compose.yml`):
 | `PV_NAS_EXPORT_PATH` | `/volume1/docker/protect-visits` | NFS export path; the folder must exist. |
 | `PV_UID` | `1032` | User the app containers run as (also a build argument). |
 | `PV_GID` | `1032` | Group the app containers run as (also a build argument). |
-| `PV_BUILD_COMMIT` | `unknown` | Commit stamped into the image, shown by `/healthz`. |
+| `PV_BUILD_COMMIT` | `unknown` | Commit stamped into the image, shown by `/healthz` and `protect-visits --version`. |
 | `PV_DEPLOY_NONCE` | `0` | Change it and redeploy to recreate the containers. |
 
 ## Development

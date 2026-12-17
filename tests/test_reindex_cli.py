@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from c0_samples import BASE, REQUIRED_ENV, make_record, make_visit
-from protect_visits import cli, db
+from protect_visits import __version__, cli, db
 from protect_visits.config import Config
 from protect_visits.models import VisitState
 from protect_visits.reindex import find_visit_files, reindex
@@ -325,3 +325,30 @@ def test_environment_mode_error_through_cli(
     monkeypatch.setenv("PV_EXPORT_CONCURRENCY", "lots")
     assert cli.main(["reindex"]) == cli.EXIT_CONFIG
     assert "PV_EXPORT_CONCURRENCY: must be an integer" in capsys.readouterr().err
+
+
+# -- --version ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("commit", [None, "", "unknown"])
+def test_version_without_commit(
+    commit: str | None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    if commit is None:
+        monkeypatch.delenv(cli.BUILD_COMMIT_ENV, raising=False)
+    else:
+        monkeypatch.setenv(cli.BUILD_COMMIT_ENV, commit)
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--version"])
+    assert exc.value.code == 0
+    assert capsys.readouterr().out.strip() == f"protect-visits {__version__}"
+
+
+def test_version_with_commit(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv(cli.BUILD_COMMIT_ENV, "abc1234")
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--version"])
+    assert exc.value.code == 0
+    assert capsys.readouterr().out.strip() == f"protect-visits {__version__} (abc1234)"

@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import logging
+import os
 import sys
 from collections.abc import Callable, Sequence
 from typing import cast
@@ -25,7 +26,7 @@ from . import __version__
 from .config import CONFIG_PATH_ENV, DEFAULT_CONFIG_PATH, Config, ConfigError, load_config
 from .logging_setup import setup_logging
 
-__all__ = ["RUNNERS", "build_parser", "main"]
+__all__ = ["BUILD_COMMIT_ENV", "RUNNERS", "build_parser", "main", "version_text"]
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +37,8 @@ RUNNERS: dict[str, tuple[str, str]] = {
     "check-protect": ("protect_visits.protect.check", "run"),
 }
 
+BUILD_COMMIT_ENV = "PV_BUILD_COMMIT"
+
 EXIT_CONFIG = 1
 EXIT_NOT_BUILT = 2
 
@@ -44,12 +47,22 @@ class NotBuiltError(Exception):
     """The module behind a subcommand does not exist yet."""
 
 
+def version_text() -> str:
+    """``protect-visits <version>``, plus `` (<commit>)`` when ``PV_BUILD_COMMIT`` is set."""
+    text = f"protect-visits {__version__}"
+    commit = os.environ.get(BUILD_COMMIT_ENV, "").strip()
+    if commit and commit != "unknown":
+        text += f" ({commit})"
+    return text
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="protect-visits",
         description="Turn UniFi Protect detections into one multi-camera video per visit.",
     )
-    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    # argparse %-formats the version string, so escape any % in the commit.
+    parser.add_argument("--version", action="version", version=version_text().replace("%", "%%"))
     parser.add_argument(
         "-c",
         "--config",
