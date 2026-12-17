@@ -643,7 +643,7 @@ Acceptance:
 
 Owns: `Dockerfile`, `docker-compose.yml` at the repo root, `.env.example`, `config/protect-visits.example.yaml` (file mode, local development only), and the README's deployment section.
 
-Deployment model, decided: Stefan deploys with a Portainer **Git stack** pointed at this repo, with compose path `docker-compose.yml` and every value set as a stack environment variable. Portainer **builds the image from the repo**; nothing is pushed to a registry. This is the same model Stefan's homeschool-os stack already runs in the same Portainer, which builds its `api` and `web` images from its repo with `build: context: .`. A prebuilt image was rejected because a private GHCR image would need a publish workflow plus registry credentials in Portainer. The one credential Portainer does need is read access to this private repo (a GitHub fine-grained token with read-only Contents on `protect-visits`), entered in the stack's Authentication section, never in the repo.
+Deployment model, decided: Stefan deploys with a Portainer **Git stack** pointed at this repo, with compose path `docker-compose.yml` and every value set as a stack environment variable. Portainer **builds the image from the repo**; nothing is pushed to a registry. This is the same model Stefan's homeschool-os stack already runs in the same Portainer, which builds its `api` and `web` images from its repo with `build: context: .`. A prebuilt image was rejected because a private GHCR image would need a publish workflow plus registry credentials in Portainer. The repo is public, so Portainer clones it without a GitHub credential.
 
 Dockerfile:
 - `python:3.12-slim` plus ffmpeg and `fonts-dejavu-core`; installs the locked dependencies, then the package.
@@ -684,8 +684,7 @@ README "Deploy with Portainer" section (short numbered lists):
    3. Create a Cloudflare Tunnel and copy its token. Add the public hostname `cameras.windsor.rusek.org` with service `http://web:8000`.
    4. Create a Cloudflare Access application for that hostname; allow Stefan's and his wife's identities; set a long session (for example 1 month) so taps on notifications rarely hit a login page; copy its AUD tag. The team domain is the same one homeschool-os uses.
    5. Generate a webhook secret, for example `openssl rand -hex 32`.
-   6. Create a GitHub fine-grained token with read-only Contents on `protect-visits`.
-2. In Portainer: Stacks, Add stack, Repository. URL `https://github.com/stefanrusek/protect-visits`, reference `refs/heads/main`, compose path `docker-compose.yml`, Authentication on with the GitHub user and token.
+2. In Portainer: Stacks, Add stack, Repository. URL `https://github.com/stefanrusek/protect-visits`, reference `refs/heads/main`, compose path `docker-compose.yml`, Authentication off (the repo is public).
 3. Environment variables: set the required ones (`PV_PROTECT_USERNAME`, `PV_PROTECT_PASSWORD`, `PV_WEBHOOK_SECRET`, `PV_CF_ACCESS_TEAM_DOMAIN`, `PV_CF_ACCESS_AUD`, `PV_CLOUDFLARE_TUNNEL_TOKEN`) and any defaults to change, ideally `PV_BUILD_COMMIT` too. The full table follows the steps.
 4. Deploy. Then in Portainer's console for the worker container run `protect-visits check-protect`.
 5. In Protect's Alarm Manager create the alarm: vehicle and person detections on the five cameras, action Custom Webhook, POST, URL `http://192.168.1.5:8080/hooks/protect/<PV_WEBHOOK_SECRET>`.
@@ -733,4 +732,4 @@ Acceptance:
 ### 7.2 Still needed before deploy (not before building)
 
 - Confirm the NAS export path (default `/volume1/docker/protect-visits`) and create that folder.
-- In Portainer: the Protect user's name and password, a webhook secret, the tunnel token, the Access team domain and AUD tag, and a GitHub read-only token for the repo.
+- In Portainer: the Protect user's name and password, a webhook secret, the tunnel token and the Access team domain and AUD tag.

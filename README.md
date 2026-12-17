@@ -21,8 +21,7 @@ The stack is a Portainer **Git stack** built from this repo and configured only 
    3. In Cloudflare Zero Trust, create a Tunnel and copy its token. Add the public hostname `cameras.windsor.rusek.org` with service `http://web:8000`.
    4. Create a Cloudflare Access application for that hostname. Allow Stefan's and his wife's identities, set a long session (for example 1 month) so taps on notifications rarely hit a login page, and copy its AUD tag. The team domain is the same one homeschool-os uses.
    5. Generate a webhook secret, for example `openssl rand -hex 32`.
-   6. In GitHub, create a fine-grained token with read-only Contents on `protect-visits`.
-2. In Portainer: Stacks, Add stack, Repository. URL `https://github.com/stefanrusek/protect-visits`, reference `refs/heads/main`, compose path `docker-compose.yml`, Authentication on with the GitHub user and the token.
+2. In Portainer: Stacks, Add stack, Repository. URL `https://github.com/stefanrusek/protect-visits`, reference `refs/heads/main`, compose path `docker-compose.yml`. The repo is public, so leave Authentication off.
 3. Environment variables: set the required ones (`PV_PROTECT_USERNAME`, `PV_PROTECT_PASSWORD`, `PV_WEBHOOK_SECRET`, `PV_CF_ACCESS_TEAM_DOMAIN`, `PV_CF_ACCESS_AUD`, `PV_CLOUDFLARE_TUNNEL_TOKEN`) and any defaults to change, ideally `PV_BUILD_COMMIT` too. You can also fill in a private copy of `.env.example` and use "Load variables from .env file". The full table is below.
 4. Deploy. Then run `protect-visits check-protect` in the worker container's console (see [Check the Protect connection](#check-the-protect-connection)).
 5. In Protect's Alarm Manager, create the alarm: vehicle and person detections on the five cameras, action Custom Webhook, method POST, URL `http://192.168.1.5:8080/hooks/protect/<PV_WEBHOOK_SECRET>`.

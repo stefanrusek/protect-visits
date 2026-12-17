@@ -47,7 +47,7 @@ def test_deploy_section_steps() -> None:
     top_steps = re.findall(r"^(\d+)\. ", section, re.MULTILINE)
     assert top_steps == [str(n) for n in range(1, 8)]
     sub_steps = re.findall(r"^   (\d+)\. ", section, re.MULTILINE)
-    assert sub_steps == [str(n) for n in range(1, 7)]
+    assert sub_steps == [str(n) for n in range(1, 6)]
     for needle in (
         "docker-compose.yml",
         "refs/heads/main",
@@ -58,6 +58,7 @@ def test_deploy_section_steps() -> None:
         "/hooks/protect/<PV_WEBHOOK_SECRET>",
         "PV_DEPLOY_NONCE",
         "View Only",
+        "leave Authentication off",
     ):
         assert needle in section, needle
 
