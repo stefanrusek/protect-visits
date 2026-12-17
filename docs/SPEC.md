@@ -554,7 +554,7 @@ Acceptance (using synthetic clips from the fake gateway, which burn in their own
 3. A camera whose clip starts 5 s late shows black for its first 5 s.
 4. Sequence duration equals the sum of planned shots ±0.5 s per shot, and the sampled frames come from the planned camera.
 5. Poster exists, is a valid JPEG, and is 640 pixels wide.
-6. Output plays in Chrome: H.264 High or Main, yuv420p, moov atom at the start (checked with ffprobe).
+6. Output plays in Chrome: H.264 High or Main, yuv420p, moov atom at the start (checked with ffprobe). With `PV_RENDER_PRESET=ultrafast` x264 produces Constrained Baseline, which still plays in Chrome but does not meet this criterion, so the default stays `veryfast`.
 
 ### C7. Pipeline orchestrator (worker)
 
@@ -636,7 +636,7 @@ PWA:
 Acceptance:
 1. Playwright tests (Chromium, mobile viewport) against the C9 app with a seeded DB and JWT enforcement off: list renders and pages, toggle switches the video source and is remembered, delete removes the card, plates page shows the fixture numbers.
 2. Service worker test: dispatching a synthetic push event shows a notification with the payload's title and tag; clicking it opens `/visits/<id>`.
-3. Lighthouse PWA installability checks pass (manifest, service worker, icons).
+3. Chromium reports the app installable: CDP `Page.getInstallabilityErrors` returns no errors and `Page.getAppManifest` has no critical errors (manifest, service worker, icons). This replaces the Lighthouse PWA check, because current Lighthouse no longer has a PWA category.
 4. Every page works at 360 px wide without horizontal scrolling.
 
 ### C11. Packaging and deployment (Portainer Git stack)
