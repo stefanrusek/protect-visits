@@ -702,6 +702,24 @@ Acceptance:
 
 ---
 
+### C12. Replay a past window (testing without a new visit)
+
+Why: Stefan wants to test the whole pipeline on a real visit Protect already recorded (for example yesterday's delivery) instead of waiting for a car. Our sessions cannot reach his LAN, so he runs this himself in the worker container.
+
+Command: `protect-visits replay --from "YYYY-MM-DD HH:MM" --to "YYYY-MM-DD HH:MM" [--camera KEY ...] [--dry-run]`.
+- Times are local wall-clock in `PV_TIMEZONE` (seconds optional; ISO `T` separator also accepted). `--to` must be after `--from`, and the window is at most 6 hours. `--camera` takes keys from `PV_CAMERAS` and may repeat; the default is every configured camera.
+- The command does not do the work itself: it sends `POST http://127.0.0.1:8080/admin/replay/<PV_WEBHOOK_SECRET>` to the running worker in the same container (JSON body `{"from": ISO-UTC, "to": ISO-UTC, "cameras": [keys] or null, "dry_run": bool}`), so the one running grouper, exporter, renderer and push sender do it. It prints the worker's answer in plain lines and exits 0 on success, 1 on a refusal or error (with the reason), 2 on bad arguments. A wrong secret gets 404, the same as a wrong webhook secret.
+- In the worker: the endpoint lives on the webhook app (C2) and uses the same secret check. It refuses with 409 while a visit is open, because past detections cannot join a live visit (the reply says to try again in a minute). Otherwise it lists Protect events in the window for the chosen cameras (the reconciler's `list_events` path), drops event ids the grouper already knows or the catalog already stores (so running it twice does nothing new), and feeds the rest in start order through the same path as the reconciler. Visits close as usual: their quiet period is already over, so the next tick closes them and the normal export, render, catalog and push steps follow. `dry_run` lists what would be fed without feeding it.
+- The reply lists, per fed detection, the camera key, local start time, type and event id, plus counts of fed and skipped (already known) detections. It does not wait for rendering.
+- Marking: every visit that contains at least one replayed detection is marked `replayed: true`. This is stored in `visit.json` and the catalog (a new nullable column via a migration; old rows read as false), returned by the API, shown as a "Replay" badge on the visit list and visit page, and the push notification title starts with "Replay: ". Replayed event ids are kept in the worker's saved state so a restart before the visit closes keeps the mark.
+
+Acceptance:
+1. With the fake gateway: replaying the UPS scenario's window after it has finished produces no new visit (all known); replaying it into a fresh catalog produces one visit with `replayed: true`, the same cameras and detections as the live run, a ready grid and sequence, and a push whose title starts with "Replay: ".
+2. Running the same replay twice feeds nothing the second time.
+3. 409 while a visit is open; 404 on a wrong secret; window over 6 hours, `--to` not after `--from`, or an unknown camera key is refused with a clear message.
+4. `--dry-run` feeds nothing and lists the same detections a real run would feed.
+5. README gains a short "Test with a past visit" section with the exact command.
+
 ## 6. Cross-cutting rules
 
 - Python 3.12, FastAPI, uvicorn, pydantic v2, uiprotect (pinned), pywebpush, PyJWT with cryptography, python-ulid; SQLite via the standard library. No other runtime dependencies without a spec change.
