@@ -1,0 +1,29 @@
+{
+  "id": "6763b2a10000000000000e02",
+  "modelKey": "event",
+  "type": "smartDetectLine",
+  "start": 1797534129000,
+  "end": 1797534138250,
+  "score": 80,
+  "camera": "6763a1f0000000000000c002",
+  "smartDetectTypes": ["vehicle"],
+  "smartDetectEvents": [],
+  "thumbnail": "e-6763b2a10000000000000e02",
+  "isFavorite": false,
+  "metadata": {
+    "detectedThumbnails": [
+      {
+        "type": "vehicle",
+        "croppedId": "6763b2a20000000000000f04",
+        "clockBestWall": 1797534131000,
+        "confidence": 80,
+        "attributes": {
+          "color": {"val": "silver", "confidence": 77},
+          "vehicleType": {"val": "sedan", "confidence": 81},
+          "zone": [1],
+          "trackerId": 4820
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,81 @@
+# protect-visits configuration file (spec section 4.1). File mode is optional and meant for
+# local development; the deployed stack uses environment mode (PV_* variables, no file).
+# Use it with PROTECT_VISITS_CONFIG=/path/to/this.yaml or copy it to /config/protect-visits.yaml.
+# Strings support ${VAR} (unset or empty is an error) and ${VAR:-default}.
+# The values below equal environment mode's defaults.
+
+protect:
+  host: 192.168.1.4            # UNVR address
+  port: 443
+  username: ${PV_PROTECT_USERNAME}
+  password: ${PV_PROTECT_PASSWORD}
+  verify_ssl: false            # UNVR uses a self-signed certificate
+
+cameras:                        # in-scope cameras; key = short name used in paths and UI
+  - key: gate
+    name: Front Gate           # display name
+    protect_name: Front Gate   # matched to Protect's camera name at startup (case-insensitive)
+    order: 1                   # grid position and tie-break order
+    person_starts_visit: true  # a person alone at the gate is rare and worth recording
+    plate_direction: outgoing  # hint only: which way vehicles face this camera for plate reads
+  - {key: entrance, name: Entrance Driveway, protect_name: Entrance Driveway, order: 2, person_starts_visit: false, plate_direction: unknown}
+  - {key: driveway, name: Driveway,          protect_name: Driveway,          order: 3, person_starts_visit: false, plate_direction: incoming}
+  - {key: circle,   name: Circle Drive,      protect_name: Circle Drive,      order: 4, person_starts_visit: false, plate_direction: unknown}
+  - {key: porch,    name: Front Door,        protect_name: Front Door,        order: 5, person_starts_visit: false, plate_direction: unknown}
+  - {key: garage,   name: Garage Back,       protect_name: Garage Back,       order: 6, person_starts_visit: false, plate_direction: outgoing}
+  # person_starts_visit defaults to false; plate_direction is one of incoming | outgoing | both | unknown (default unknown)
+
+visits:
+  start_types: [vehicle]           # detection types that open a visit on any in-scope camera
+  extend_types: [vehicle, person]  # detection types that keep an open visit going
+  quiet_seconds: 30                # close this long after every detection has ended
+  max_visit_minutes: 15            # hard cap
+  event_poll_seconds: 3            # how often open events are re-read for their end time
+  reconcile_seconds: 60            # how often recent events are listed to catch missed webhooks
+  reconcile_lookback_minutes: 20
+
+export:
+  pre_roll_seconds: 5
+  post_roll_seconds: 5
+  settle_seconds: 15               # wait after close before exporting, so Protect has written footage
+  concurrency: 2                   # simultaneous exports from the UNVR
+  retries: 3
+  retry_backoff_seconds: [10, 30, 90]
+
+render:
+  grid_width: 1920
+  grid_height: 1080
+  sequence_width: 1920
+  sequence_height: 1080
+  fps: 15
+  crf: 23
+  preset: veryfast
+  min_shot_seconds: 2.0
+  gap_hold_seconds: 2.0
+  gap_skip_seconds: 3.0
+  overlay_font: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+  timezone: America/New_York       # for burned-in clock text and UI
+
+webhook:
+  listen: 0.0.0.0:8080
+  secret: ${PV_WEBHOOK_SECRET}        # at least 32 characters
+
+web:
+  listen: 0.0.0.0:8000
+  public_base_url: https://cameras.windsor.rusek.org
+  worker_url: http://worker:8080   # where the web app reaches the worker (replay from the web app, C12b)
+  access:
+    enforce_jwt: true              # verify Cf-Access-Jwt-Assertion on every request
+    team_domain: ${PV_CF_ACCESS_TEAM_DOMAIN}    # e.g. <team>.cloudflareaccess.com, filled in at deploy
+    audience: ${PV_CF_ACCESS_AUD}
+    # jwks_url: optional override; default https://<team_domain>/cdn-cgi/access/certs
+
+push:
+  # Both keys optional: if both are absent, a pair is generated once and kept in /state/vapid-keys.json.
+  vapid_public_key: ${PV_VAPID_PUBLIC_KEY:-}
+  vapid_private_key: ${PV_VAPID_PRIVATE_KEY:-}
+  vapid_subject: https://cameras.windsor.rusek.org   # defaults to public_base_url; mailto: also allowed
+
+paths:
+  data_dir: /data
+  state_db: /state/protect-visits.sqlite

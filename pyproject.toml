@@ -1,0 +1,75 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "protect-visits"
+dynamic = ["version"]
+description = "Turns UniFi Protect detections into one multi-camera video per visit."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Proprietary" }
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "pydantic>=2",
+    "pyyaml",
+    "uiprotect==25.9.2",
+    "pywebpush",
+    "pyjwt[crypto]",
+    "cryptography",
+    "python-ulid",
+    "httpx",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "pytest-asyncio",
+    "mypy",
+    "ruff",
+    "types-PyYAML",
+    "playwright",
+]
+
+[project.scripts]
+protect-visits = "protect_visits.cli:main"
+
+[tool.hatch.version]
+path = "src/protect_visits/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/protect_visits"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/protect_visits", "tests", "config", "docs", "README.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-ra"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+plugins = ["pydantic.mypy"]
+warn_unreachable = true
+
+[[tool.mypy.overrides]]
+module = ["uiprotect", "uiprotect.*", "pywebpush", "pywebpush.*", "py_vapid", "py_vapid.*"]
+ignore_missing_imports = true
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]

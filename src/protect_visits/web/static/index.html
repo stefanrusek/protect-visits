@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#0e5a6b">
+<meta name="description" content="Visits recorded by the Protect cameras.">
+<title>Protect Visits</title>
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="stylesheet" href="/css/app.css">
+<script type="module" src="/js/app.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar">
+  <a class="brand" href="/" aria-label="Protect Visits: all visits">
+    <img src="/icons/icon.svg" alt="" width="28" height="28">
+    <span>Protect Visits</span>
+  </a>
+  <nav class="tabs" aria-label="Sections">
+    <a href="/" data-nav="visits">Visits</a>
+    <a href="/plates" data-nav="plates">Plates</a>
+    <a href="/replay" data-nav="replay">Replay</a>
+    <a href="/settings" data-nav="settings">Settings</a>
+  </nav>
+</header>
+<main id="main" tabindex="-1">
+  <noscript><p class="notice notice-error">Protect Visits needs JavaScript.</p></noscript>
+  <p class="loading">Loading…</p>
+</main>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>
