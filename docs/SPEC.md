@@ -1,10 +1,10 @@
 # protect-visits specification (v1)
 
-Status: draft for review · 2026-12-17
+Status: draft for review, open questions answered · 2026-12-17
 
 protect-visits turns UniFi Protect's per-camera vehicle detections into one video per **visit**: every in-scope camera that saw the visitor, combined into a time-synced grid video and a cut-between-cameras sequence video. Videos land on the NAS, are browsed on a private website behind Cloudflare Access, and each finished visit sends one Web Push notification. Every visit is annotated with any license plates Protect read, so plate reliability can be judged before plates are ever used for filtering.
 
-This document is the input to an unattended implementation pipeline. Section 5 splits the work into chunks that are each buildable and testable on their own. Anything marked **OPEN** in section 7 needs Stefan's answer; implementers use the stated default until it is answered and must not invent other values.
+This document is the input to an unattended implementation pipeline. Section 5 splits the work into chunks that are each buildable and testable on their own. Section 7 records Stefan's decisions and the two inputs still needed at deploy time. Implementers must not invent values beyond what this document states.
 
 ---
 
@@ -34,7 +34,8 @@ This document is the input to an unattended implementation pipeline. Section 5 s
 | --- | --- |
 | Protect host | UniFi UNVR, Protect 7.4.118 |
 | Docker host | Dell PowerEdge, docker compose |
-| Output storage | NAS, mounted on the PowerEdge (see OPEN-3) |
+| Output storage | NAS, mounted into the containers the way Stefan's existing NAS compose snippet does it (see 7.2) |
+| Site hostname | `cameras.windsor.rusek.org` |
 | Default in-scope cameras | gate, driveway, circle, porch, garage (configurable) |
 | Public access | Cloudflare Tunnel + Cloudflare Access (Zero Trust) |
 | Notifications | Web Push (VAPID) from the website's service worker |
@@ -99,8 +100,8 @@ These were checked against the `uiprotect` Python library (version 25.9.2, the l
 
 - `uiprotect` exports video with `ProtectApiClient.get_camera_video(camera_id, start, end, channel_index=0, output_file=...)`, which calls the private endpoint `video/export`. Start and end are approximate, within a few seconds.
 - The official API-key ("public"/integration v1) API exposes snapshots and RTSPS streams but **no recorded-video export**, and per the library's docs it does **not expose plate text**.
-- Decision: the worker logs in with a **local-only Protect user** (no Ubiquiti cloud account, no MFA) using username and password. Setup docs must say how to create it with the least access that still allows viewing and downloading recordings (verify on the UNVR which role allows `video/export`).
-- Fallback if export is refused for that user's role: give it a role with recording download permission. There is no API-key fallback for export.
+- Decision: the worker logs in with a **local-only Protect user** (no Ubiquiti cloud account, no MFA) using username and password, with Protect's **View Only** role.
+- If `check-protect` shows that View Only cannot export (`video/export` refused), raise the role one step at a time until export works, and record the role that worked in the README. There is no API-key fallback for export.
 
 ### 3.2 Alarm Manager webhook
 
@@ -139,7 +140,7 @@ These were checked against the `uiprotect` Python library (version 25.9.2, the l
 | `smart_detect_types` | e.g. `vehicle`, `person`, `licensePlate` |
 | `metadata.detected_thumbnails[]` | per-object reads: `type`, `name`, `confidence`, `clock_best_wall`, `group.matched_name`, `attributes` |
 
-Plate reads come from `metadata.detected_thumbnails` entries whose `name` is set and whose `type` is `vehicle` or `licensePlate`; `group.matched_name` is the label Protect matched the plate to, if any. Plate recognition only happens on cameras that support it (see OPEN-2). Verify on the UNVR that a real plate read appears in these fields; if it appears elsewhere in `event.raw`, C1 updates `extract_plate_reads` and its fixtures, and nothing else changes.
+Plate reads come from `metadata.detected_thumbnails` entries whose `name` is set and whose `type` is `vehicle` or `licensePlate`; `group.matched_name` is the label Protect matched the plate to, if any. All five cameras can read plates, but each only in certain directions and not at every angle (see `plate_direction` in 4.1), so plate reads will be partial by design. Verify on the UNVR that a real plate read appears in these fields; if it appears elsewhere in `event.raw`, C1 updates `extract_plate_reads` and its fixtures, and nothing else changes.
 
 ---
 
@@ -164,13 +165,16 @@ cameras:                        # in-scope cameras; key = short name used in pat
     name: Gate                 # display name
     protect_name: Gate         # matched to Protect's camera name at startup (case-insensitive)
     order: 1                   # grid position and tie-break order
-  - {key: driveway, name: Driveway, protect_name: Driveway, order: 2}
-  - {key: circle,   name: Circle,   protect_name: Circle,   order: 3}
-  - {key: porch,    name: Porch,    protect_name: Porch,    order: 4}
-  - {key: garage,   name: Garage,   protect_name: Garage,   order: 5}
+    person_starts_visit: true  # a person alone at the gate is rare and worth recording
+    plate_direction: outgoing  # hint only: which way vehicles face this camera for plate reads
+  - {key: driveway, name: Driveway, protect_name: Driveway, order: 2, person_starts_visit: false, plate_direction: incoming}
+  - {key: circle,   name: Circle,   protect_name: Circle,   order: 3, person_starts_visit: false, plate_direction: unknown}
+  - {key: porch,    name: Porch,    protect_name: Porch,    order: 4, person_starts_visit: false, plate_direction: unknown}
+  - {key: garage,   name: Garage,   protect_name: Garage,   order: 5, person_starts_visit: false, plate_direction: outgoing}
+  # person_starts_visit defaults to false; plate_direction is one of incoming | outgoing | both | unknown (default unknown)
 
 visits:
-  start_types: [vehicle]           # detection types that can open a visit (OPEN-4)
+  start_types: [vehicle]           # detection types that open a visit on any in-scope camera
   extend_types: [vehicle, person]  # detection types that keep an open visit going
   quiet_seconds: 30                # close this long after every detection has ended
   max_visit_minutes: 15            # hard cap
@@ -198,7 +202,7 @@ render:
   gap_hold_seconds: 2.0
   gap_skip_seconds: 3.0
   overlay_font: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
-  timezone: America/New_York        # for burned-in clock text and UI (OPEN-6)
+  timezone: America/New_York       # for burned-in clock text and UI
 
 webhook:
   listen: 0.0.0.0:8080
@@ -206,10 +210,10 @@ webhook:
 
 web:
   listen: 0.0.0.0:8000
-  public_base_url: https://visits.example.com   # OPEN-5
+  public_base_url: https://cameras.windsor.rusek.org
   access:
     enforce_jwt: true              # verify Cf-Access-Jwt-Assertion on every request
-    team_domain: example.cloudflareaccess.com   # OPEN-5
+    team_domain: ${CF_ACCESS_TEAM_DOMAIN}       # e.g. <team>.cloudflareaccess.com, filled in at deploy
     audience: ${CF_ACCESS_AUD}
 
 push:
@@ -247,6 +251,7 @@ class PlateRead(BaseModel):
     at: datetime | None
     confidence: int | None
     matched_name: str | None
+    direction_hint: str                # copied from the camera's plate_direction at read time
 
 class Visit(BaseModel):
     id: str                            # ULID
@@ -292,7 +297,7 @@ All times ISO 8601 UTC with `Z`.
 
 - `visits(id TEXT PK, state TEXT, start TEXT, end TEXT, opened_at TEXT, closed_at TEXT, capped INT, dir TEXT, cameras TEXT /*csv keys*/, plate_count INT, has_plate INT, error TEXT, created_at TEXT, updated_at TEXT)`; index on `start DESC`.
 - `detections(event_id TEXT, visit_id TEXT FK, camera_key TEXT, types TEXT, start TEXT, end TEXT, PRIMARY KEY(event_id))`.
-- `plates(id INTEGER PK, visit_id TEXT FK, plate TEXT, raw TEXT, camera_key TEXT, event_id TEXT, at TEXT, confidence INT, matched_name TEXT)`; index on `plate`.
+- `plates(id INTEGER PK, visit_id TEXT FK, plate TEXT, raw TEXT, camera_key TEXT, event_id TEXT, at TEXT, confidence INT, matched_name TEXT, direction_hint TEXT)`; index on `plate`.
 - `jobs(visit_id TEXT PK, stage TEXT, attempts INT, next_attempt_at TEXT, last_error TEXT)`.
 - `push_subscriptions(id INTEGER PK, endpoint TEXT UNIQUE, p256dh TEXT, auth TEXT, user_agent TEXT, created_at TEXT, last_ok_at TEXT)`.
 - `grouper_state(key TEXT PK, value TEXT)` for crash recovery of the open visit.
@@ -338,7 +343,7 @@ Acceptance:
 
 ### C1. Protect gateway (uiprotect)
 
-Owns: `UiprotectGateway` implementing 4.5 with a local-user login; camera name to id mapping and startup validation (every configured `protect_name` must exist, else startup error listing the Protect camera names); `extract_plate_reads(event_raw)` (3.3) with normalization; `protect-visits check-protect` command; the `FakeProtectGateway`.
+Owns: `UiprotectGateway` implementing 4.5 with a local-user login; camera name to id mapping and startup validation (every configured `protect_name` must exist, else startup error listing the Protect camera names); `extract_plate_reads(event_raw, camera)` (3.3) with normalization and `direction_hint` copied from the camera's config; `protect-visits check-protect` command; the `FakeProtectGateway`.
 
 Rules:
 - Re-authenticate transparently on 401.
@@ -376,12 +381,12 @@ Owns: the visit state machine and its runner loop; event polling; the reconciler
 Pure core (no I/O, fully unit-testable): `Grouper` with methods `on_detection(d: Detection, now)`, `tick(now) -> list[Visit]` (returns visits that just closed), `snapshot()` and `restore(snapshot)`.
 
 Rules:
-1. A visit **opens** when a detection whose types intersect `start_types` arrives and no visit is open.
+1. A visit **opens**, when no visit is open, on a detection whose types intersect `start_types`, or on a `person` detection from a camera with `person_starts_visit: true` (the gate by default).
 2. While a visit is open, any in-scope detection whose types intersect `extend_types` and whose `start` is at or after the visit's `opened_at - quiet_seconds` is **added** to it.
 3. The visit is **ongoing** while any of its detections has `end is None`.
 4. When nothing is ongoing, the visit **closes** at `max(end of all detections) + quiet_seconds`, unless a new qualifying detection arrives first.
 5. **Cap**: at `opened_at + max_visit_minutes` the visit closes with `capped=true` and `end = cap time`, even if detections are ongoing. Detections that were part of a capped visit never open a new visit. A new visit after a cap needs a detection whose `start` is after the cap time.
-6. A detection that only intersects `extend_types` (e.g., person only) never opens a visit.
+6. Any other detection that only intersects `extend_types` (e.g., a person at the porch) never opens a visit.
 7. Duplicate signals for the same `event_id` are idempotent.
 8. A signal with `event_id=None` is resolved by listing events for that camera around `received_at` (±10 s) and taking the newest smart-detect event; if none, the signal is dropped with a warning.
 
@@ -397,7 +402,7 @@ Acceptance (table-driven tests on the pure core, simulated clock):
 2. Two cars 2 minutes apart, each seen 10 s by the gate: two visits.
 3. A gap of 29 s between detections joins them; 31 s splits them.
 4. A detection ongoing for 20 minutes: visit capped at 15 minutes; later updates to that detection do not open a visit; a fresh detection starting at 16 minutes opens a new one.
-5. A person-only detection opens nothing; a person detection during an open visit extends it.
+5. A person-only detection at the porch opens nothing; the same at the gate opens a visit; a person detection on any camera during an open visit extends it.
 6. Duplicate event ids are ignored.
 7. Restoring from a snapshot mid-visit and continuing gives the same result as an uninterrupted run.
 8. Runner test with `FakeProtectGateway`: a webhook missed for one camera is picked up by the reconciler and lands in the right visit.
@@ -515,7 +520,7 @@ Endpoints:
 | GET | `/media/{id}/{grid.mp4,sequence.mp4,poster.jpg}` | file streaming with HTTP Range support |
 | GET | `/healthz` | liveness (exempt from JWT check, only reachable inside the compose network) |
 
-Plate stats: over visits in the period, the share with at least one plate read; per camera, the share of its detections (vehicle type) with a plate read; the most frequent plates with visit counts; and, for plates seen in 2 or more visits, how often each was read the same way (normalized string equal). This is the page Stefan uses to judge whether plates are reliable enough to filter on.
+Plate stats: over visits in the period, the share with at least one plate read; per camera (shown with its `plate_direction` hint), the share of its vehicle detections with a plate read; the most frequent plates with visit counts; and, for plates seen in 2 or more visits, how often each was read the same way (normalized string equal). This is the page Stefan uses to judge whether plates are reliable enough to filter on.
 
 Access control:
 - When `enforce_jwt` is true, every request except `/healthz` must carry a valid `Cf-Access-Jwt-Assertion` header, verified against `https://<team_domain>/cdn-cgi/access/certs` (cached, refreshed on unknown `kid`), with the configured audience. Invalid or missing: `403`.
@@ -534,7 +539,7 @@ Owns: static frontend under `src/protect_visits/web/static/` (plain HTML, CSS an
 
 Pages:
 - **Visits** (`/`): newest-first list of cards with poster, local date and time, duration, camera chips, plate chips, and state for anything not ready. Infinite scroll via `before=`. Filters: camera, has plate.
-- **Visit** (`/visits/<id>`): video player with a Grid / Sequence toggle (Grid default), remembering the last choice in `localStorage`; detection timeline (one row per camera, bars for detections, a marker for each plate read); plate list with camera, time and confidence; Delete button with a confirm dialog, then back to the list.
+- **Visit** (`/visits/<id>`): video player with a Grid / Sequence toggle (Grid default), remembering the last choice in `localStorage`; detection timeline (one row per camera, bars for detections, a marker for each plate read); plate list with camera, direction hint, time and confidence; Delete button with a confirm dialog, then back to the list.
 - **Plates** (`/plates`): the stats from `/api/stats/plates`.
 - **Settings** (`/settings`): enable or disable notifications on this device (requests permission, subscribes with the VAPID key, posts the subscription), send a test notification, and show whether this device is subscribed.
 
@@ -556,15 +561,15 @@ Compose:
 - Services `worker`, `web`, `cloudflared` as in 2.1; `restart: unless-stopped`.
 - `worker` publishes `8080` bound to the PowerEdge's LAN address (from `.env`), not `0.0.0.0` on all interfaces.
 - `web` publishes nothing; `cloudflared` reaches it on the compose network.
-- Volumes: NAS path (from `.env`) to `/data` in both app containers; named volume `state` to `/state` in both; config directory read-only to `/config`.
+- Volumes: the NAS to `/data` in both app containers, **PLACEHOLDER**: copy the mount pattern from Stefan's existing NAS compose snippet (7.2) once he provides it; until then a bind mount of `${NAS_PATH}` from `.env`; named volume `state` to `/state` in both; config directory read-only to `/config`.
 - `TZ` from `.env`.
 
 README steps (each a short numbered list):
 1. Create the local Protect user and role (3.1).
-2. Create the Alarm Manager alarm: trigger on vehicle (and person, see OPEN-4) detections on the five cameras, action Custom Webhook, POST, URL `http://<poweredge-lan-ip>:8080/hooks/protect/<secret>`.
-3. Mount the NAS on the PowerEdge and set its path in `.env`.
+2. Create the Alarm Manager alarm: trigger on vehicle detections on the five cameras and person detections on the five cameras (the worker decides which people open a visit), action Custom Webhook, POST, URL `http://<poweredge-lan-ip>:8080/hooks/protect/<secret>`.
+3. Give the containers NAS access as in Stefan's existing NAS compose snippet (placeholder until provided, see 7.2).
 4. Generate VAPID keys with `docker compose run --rm worker protect-visits vapid-keys`.
-5. Create the Cloudflare Tunnel and public hostname pointing to `http://web:8000`; put the tunnel token in `.env`.
+5. Create the Cloudflare Tunnel and the public hostname `cameras.windsor.rusek.org` pointing to `http://web:8000`; put the tunnel token in `.env`.
 6. Create the Cloudflare Access application for that hostname, allow Stefan's and his wife's identities, set a long session duration (for example 1 month) so notification taps don't hit a login page often, and copy the application audience tag into `.env`.
 7. `docker compose up -d`; run `check-protect`; open the site; enable notifications in Settings on each phone; install the PWA from Chrome's menu.
 
@@ -585,17 +590,22 @@ Acceptance:
 
 ---
 
-## 7. Open questions for Stefan
+## 7. Decisions and remaining inputs
 
-Defaults are what the build uses until answered.
+### 7.1 Decided (Stefan, 2026-12-17)
 
-| # | Question | Default |
+| # | Topic | Decision |
 | --- | --- | --- |
-| OPEN-1 | Which Protect role can the local user have that still allows downloading recordings? Confirm during setup. | Least role that makes `check-protect` export succeed |
-| OPEN-2 | Which of the five cameras read license plates (AI LPR camera, or plate detection enabled)? If none do, plate reads will always be empty. | Read plates from any camera that reports them |
-| OPEN-3 | How is the NAS reached from the PowerEdge (NFS or SMB), and at what host path? | Mounted on the host, path set in `.env` |
-| OPEN-4 | Should a person with no vehicle (someone walking up to the porch) start a visit, or only extend one? | Only extend one |
-| OPEN-5 | The site's hostname and the Cloudflare Access team domain. | Placeholders in the example config |
-| OPEN-6 | Time zone for display and burned-in clocks. | America/New_York |
-| OPEN-7 | Are pre-roll and post-roll of 5 seconds each and a 15-second settle delay right? | As stated |
-| OPEN-8 | Should the grid include in-scope cameras that saw nothing during the visit (as black tiles), or only cameras that saw something? | Only cameras that saw something |
+| 1 | Protect local user role | Start with View Only; raise it only if export is refused (3.1) |
+| 2 | License plates | All cameras can read plates, by direction: gate outgoing, driveway incoming, circle unknown, garage outgoing, porch unknown; not every angle works. Recorded per read with camera, time and direction hint; no filtering |
+| 3 | NAS access | Use Stefan's existing NAS compose snippet (7.2) |
+| 4 | Person with no vehicle | A person at the gate starts a visit; elsewhere a person only extends one (`person_starts_visit` per camera) |
+| 5 | Hostname | `cameras.windsor.rusek.org`; Access team domain set at deploy |
+| 6 | Time zone | America/New_York |
+| 7 | Timing | Pre-roll and post-roll 5 s, settle delay 15 s |
+| 8 | Idle cameras in the grid | Left out; only cameras that saw something get a tile |
+
+### 7.2 Still needed before deploy (not before building)
+
+- Stefan's NAS compose snippet, so C11's `/data` mount matches how his other containers reach the NAS.
+- Cloudflare Access team domain and application audience tag, entered in `.env` at deploy.
