@@ -1,0 +1,17 @@
+# Only pyproject.toml, uv.lock, README.md and src/ are used by the Dockerfile.
+.git
+.github
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.env*
+data
+state
+tests
+docs
+config
+*.sqlite
+*.mp4

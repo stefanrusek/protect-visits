@@ -1,0 +1,19 @@
+# CI-only override for the smoke test (spec C11 acceptance 5). Never used by
+# Portainer, which deploys docker-compose.yml alone.
+#
+# - The NAS cannot be mounted in CI: /data becomes a plain local volume.
+# - The worker runs the fake Protect gateway (PV_FAKE_PROTECT is test-only and
+#   is deliberately absent from docker-compose.yml) with fast settings.
+# The rest (required variables, PV_CF_ACCESS_ENFORCE=false, PV_LAN_IP=127.0.0.1,
+# the fast PV_* timings) comes from the job's environment through docker-compose.yml.
+services:
+  worker:
+    environment:
+      PV_FAKE_PROTECT: "1"
+      PV_FAKE_SCENARIO: "ups"
+      PV_FAKE_TIME_SCALE: "0.1"
+      PV_FAKE_START_DELAY_SECONDS: "5"
+
+volumes:
+  nasnfs:
+    driver_opts: !reset {}
