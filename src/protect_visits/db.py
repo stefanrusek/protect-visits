@@ -17,7 +17,9 @@ Conventions:
 from __future__ import annotations
 
 import itertools
+import random
 import sqlite3
+import time
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -155,11 +157,47 @@ def connect(path: str | Path, *, check_same_thread: bool = True) -> sqlite3.Conn
         target, timeout=30.0, isolation_level=None, check_same_thread=check_same_thread
     )
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
+    try:
+        _enable_wal(conn)
+    except BaseException:
+        conn.close()
+        raise
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=30000")
     conn.execute("PRAGMA synchronous=NORMAL")
     return conn
+
+
+# How long :func:`connect` keeps retrying the switch to WAL (same as the busy timeout).
+_WAL_SWITCH_TIMEOUT_SECONDS = 30.0
+
+
+def _is_locked_error(exc: sqlite3.OperationalError) -> bool:
+    text = str(exc).lower()
+    return "locked" in text or "busy" in text
+
+
+def _enable_wal(conn: sqlite3.Connection) -> None:
+    """Switch ``conn``'s database to WAL, retrying while another connection holds a lock.
+
+    Changing the journal mode needs an exclusive lock, and SQLite does not always
+    run the busy handler for it: when several connections open a brand-new file
+    at the same moment, ``PRAGMA journal_mode=WAL`` can fail at once with
+    "database is locked" despite the busy timeout. Once the file is in WAL mode
+    the setting is persistent and the pragma no longer needs that lock, so a
+    short retry loop is enough.
+    """
+    deadline = time.monotonic() + _WAL_SWITCH_TIMEOUT_SECONDS
+    delay = 0.001
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL").fetchone()
+            return
+        except sqlite3.OperationalError as exc:
+            if not _is_locked_error(exc) or time.monotonic() >= deadline:
+                raise
+        time.sleep(delay + random.uniform(0, delay))
+        delay = min(delay * 2, 0.05)
 
 
 @contextmanager
